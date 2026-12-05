@@ -1,0 +1,89 @@
+@page "/stats"
+@inject HttpClient Http
+
+<PageTitle>Stats · Cloud Cost Calculator</PageTitle>
+
+<section class="hero">
+    <h1>Community stats</h1>
+    <p class="muted">Aggregated from anonymous submissions. No personal data is stored.</p>
+</section>
+
+@if (_error)
+{
+    <p class="card error" role="alert">The stats could not be loaded. Please try again later.</p>
+}
+else if (_stats is null)
+{
+    <p class="muted">Loading…</p>
+}
+else if (_stats.Submissions == 0)
+{
+    <section class="card">
+        <p>No submissions yet. <a href="">Calculate your costs</a> and be the first to share.</p>
+    </section>
+}
+else
+{
+    <div class="stat-grid">
+        <div class="card stat">
+            <span class="stat-label">Submissions</span>
+            <span class="stat-value">@_stats.Submissions.ToString("N0", CultureInfo.InvariantCulture)</span>
+        </div>
+        @foreach (var c in _stats.ByCurrency)
+        {
+            <div class="card stat">
+                <span class="stat-label">Average yearly total · @c.Currency</span>
+                <span class="stat-value">@Money.Format(c.AverageYearlyTotal, c.Currency)</span>
+                <span class="muted small">from @Plural(c.Submissions, "submission") in @c.Currency</span>
+            </div>
+        }
+        @if (_stats.MostReplaceable is { } r)
+        {
+            <div class="card stat">
+                <span class="stat-label">Most often replaceable</span>
+                <span class="stat-value small-value">@r.Name</span>
+                <span class="muted small">
+                    → <strong class="selfhosted">@r.AlternativeName</strong> · in @Plural(r.Count, "submission") ·
+                    @string.Join(" + ", r.YearlySpend.Select(a => Money.Format(a.Value, a.Currency))) per year in total
+                </span>
+            </div>
+        }
+    </div>
+
+    <section class="card">
+        <h2 class="section-title">Most common subscriptions</h2>
+        <ol class="bar-list">
+            @foreach (var s in _stats.MostCommon)
+            {
+                var share = (double)s.Count / _stats.Submissions;
+                <li>
+                    <div class="bar-label">
+                        <span>@s.Name</span>
+                        <span class="muted">@s.Count (@((share * 100).ToString("0", CultureInfo.InvariantCulture))%)</span>
+                    </div>
+                    <div class="bar"><span style="width:@((share * 100).ToString("0.#", CultureInfo.InvariantCulture))%"></span></div>
+                </li>
+            }
+        </ol>
+    </section>
+}
+
+@code {
+    private StatsDto? _stats;
+    private bool _error;
+
+    private static string Plural(int count, string word) =>
+        $"{count.ToString("N0", CultureInfo.InvariantCulture)} {word}{(count == 1 ? "" : "s")}";
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            _stats = await Http.GetFromJsonAsync<StatsDto>("api/stats");
+        }
+        catch
+        {
+            _error = true;
+        }
+    }
+}

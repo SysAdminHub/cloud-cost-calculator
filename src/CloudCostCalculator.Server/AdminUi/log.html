@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="robots" content="noindex, nofollow" />
+    <title>Usage log · Cloud Cost Calculator</title>
+    <style>
+        /* Same palette as the public app ("The SysAdmin Hub" look) */
+        :root {
+            --bg: #e9edf2; --surface: #fff; --surface-2: #eef1f5; --underside: #cfd6df; --text: #0f1a33; --muted: #55627a;
+            --border: #d6dce5; --rim: #52a0ce; --accent: #2a73a0; --green: #00855c; --red: #c62f2f;
+            --mono: ui-monospace, "Cascadia Mono", "SF Mono", Menlo, Consolas, monospace;
+        }
+        @media (prefers-color-scheme: dark) {
+            :root {
+                --bg: #3e4d62; --surface: #2b303a; --surface-2: #232831; --underside: #171b22; --text: #eceeee; --muted: #a9b3c2;
+                --border: #3a414e; --rim: #52a0ce; --accent: #52a0ce; --green: #00e5a0; --red: #ff4d4d;
+            }
+        }
+        * { box-sizing: border-box; }
+        body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; border-top: 3px solid var(--rim); }
+        .container { max-width: 1100px; margin: 0 auto; padding: 1.5rem 1rem 3rem; }
+        header { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: .75rem; margin-bottom: .5rem; }
+        h1 { margin: 0; font-size: 1.6rem; font-weight: 900; letter-spacing: -.02em; }
+        h2 { font-family: var(--mono); font-size: .78rem; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); margin: 0 0 .75rem; }
+        a { color: var(--accent); font-weight: 600; text-decoration: none; }
+        a:hover { text-decoration: underline; }
+        .links { display: flex; gap: 1rem; align-items: center; }
+        #logout { font: inherit; font-size: .85rem; border: 1px solid var(--border); background: var(--surface-2); color: var(--red);
+                  padding: .3rem .65rem; border-radius: 8px; cursor: pointer; }
+        #logout:hover { border-color: var(--red); }
+        .note { color: var(--muted); font-size: .875rem; margin: 0 0 1.25rem; }
+        .toolbar { display: flex; align-items: center; gap: .5rem; margin-bottom: 1.25rem; }
+        select { font: inherit; color: var(--text); background: var(--surface); border: 1px solid var(--border); border-radius: 9px; padding: .35rem .6rem; }
+        .summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 1rem; margin-bottom: 1.25rem; }
+        .tile { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: .9rem 1.1rem; box-shadow: 0 6px 0 var(--underside); }
+        .tile span { font-family: var(--mono); font-size: .72rem; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+        .tile strong { display: block; font-family: var(--mono); font-size: 1.6rem; }
+        .grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.25rem; }
+        td .bar { width: 100%; }
+        th:last-child, td:last-child { width: 30%; }
+        .card { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 1.1rem; overflow-x: auto; box-shadow: 0 6px 0 var(--underside); }
+        table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+        th, td { text-align: left; padding: .5rem .5rem; border-bottom: 1px solid var(--border); white-space: nowrap; }
+        th { font-size: .78rem; color: var(--muted); font-weight: 600; }
+        td.num, th.num { text-align: right; font-family: var(--mono); }
+        tr:last-child td { border-bottom: 0; }
+        td.total { font-weight: 700; }
+        .bar { height: 6px; background: var(--surface-2); border-radius: 99px; overflow: hidden; min-width: 60px; }
+        .bar span { display: block; height: 100%; background: var(--rim); }
+        .plus { color: var(--green); }
+        .minus { color: var(--red); }
+        .muted { color: var(--muted); }
+        .error { color: var(--red); }
+    </style>
+</head>
+<body>
+<div class="container">
+    <header>
+        <h1>Usage log</h1>
+        <nav class="links">
+            <a href="/admin">← Admin</a>
+            <a href="/admin/legal">Imprint &amp; Privacy →</a>
+            <a href="/calc/">Calculator →</a>
+            <button type="button" id="logout">Log out</button>
+        </nav>
+    </header>
+    <p class="note">Counters per day (UTC). Stored are only the page, the service and how often – no IP addresses, no amounts, no times.</p>
+
+    <div class="toolbar">
+        <label for="range" class="muted">Period</label>
+        <select id="range">
+            <option value="7">Last 7 days</option>
+            <option value="30" selected>Last 30 days</option>
+            <option value="90">Last 90 days</option>
+            <option value="365">Last 365 days</option>
+        </select>
+    </div>
+
+    <p id="error" class="error" role="alert" hidden></p>
+
+    <div class="summary">
+        <div class="tile"><span>Page views today</span><strong id="sum-today">–</strong></div>
+        <div class="tile"><span>Page views in period</span><strong id="sum-views">–</strong></div>
+        <div class="tile"><span>Services ticked</span><strong id="sum-selected" class="plus">–</strong></div>
+        <div class="tile"><span>Services unticked</span><strong id="sum-deselected" class="minus">–</strong></div>
+    </div>
+
+    <div class="grid">
+        <section class="card">
+            <h2>Page views per day</h2>
+            <table>
+                <thead id="views-head"></thead>
+                <tbody id="views"><tr><td class="muted">Loading…</td></tr></tbody>
+            </table>
+        </section>
+
+        <section class="card">
+            <h2>Services in period</h2>
+            <table>
+                <thead><tr><th>Service</th><th class="num">Ticked</th><th class="num">Unticked</th><th></th></tr></thead>
+                <tbody id="services"><tr><td colspan="4" class="muted">Loading…</td></tr></tbody>
+            </table>
+        </section>
+    </div>
+</div>
+
+<script>
+    const PAGES = ['/', '/stats', '/imprint', '/privacy', 'other'];
+    const PAGE_LABELS = { '/': 'Calculator', '/stats': 'Stats', '/imprint': 'Imprint', '/privacy': 'Privacy', 'other': 'Other' };
+    const fmt = n => Number(n).toLocaleString('en-US');
+    const el = (tag, props = {}, ...children) => {
+        const node = Object.assign(document.createElement(tag), props);
+        children.forEach(c => node.append(c));
+        return node;
+    };
+    const bar = (value, max) => {
+        const b = el('div', { className: 'bar' }, el('span'));
+        b.firstChild.style.width = (max > 0 ? value / max * 100 : 0) + '%';
+        return b;
+    };
+    let catalog = [];
+
+    async function getJson(url) {
+        const res = await fetch(url, { headers: { Accept: 'application/json' } });
+        if (res.status === 401) location.href = '/admin/login';   // session expired
+        if (!res.ok) throw new Error(url + ' → HTTP ' + res.status);
+        return res.json();
+    }
+
+    function render(rows) {
+        const views = rows.filter(r => r.kind === 'PageView');
+        const today = new Date().toISOString().slice(0, 10);
+        const sum = list => list.reduce((a, r) => a + r.count, 0);
+
+        document.getElementById('sum-today').textContent = fmt(sum(views.filter(r => r.day === today)));
+        document.getElementById('sum-views').textContent = fmt(sum(views));
+        document.getElementById('sum-selected').textContent = fmt(sum(rows.filter(r => r.kind === 'ServiceSelected')));
+        document.getElementById('sum-deselected').textContent = fmt(sum(rows.filter(r => r.kind === 'ServiceDeselected')));
+
+        // Page views: one row per day, one column per page
+        const head = document.getElementById('views-head');
+        head.replaceChildren(el('tr', {},
+            el('th', { textContent: 'Day' }),
+            ...PAGES.map(p => el('th', { className: 'num', textContent: PAGE_LABELS[p] })),
+            el('th', { className: 'num', textContent: 'Total' }),
+            el('th')));
+
+        const byDay = new Map();
+        for (const r of views) {
+            if (!byDay.has(r.day)) byDay.set(r.day, {});
+            byDay.get(r.day)[r.target] = (byDay.get(r.day)[r.target] ?? 0) + r.count;
+        }
+        const body = document.getElementById('views');
+        body.replaceChildren();
+        if (byDay.size === 0) {
+            body.append(el('tr', {}, el('td', { colSpan: PAGES.length + 3, className: 'muted', textContent: 'No page views in this period.' })));
+        } else {
+            const totals = [...byDay.values()].map(d => Object.values(d).reduce((a, b) => a + b, 0));
+            const max = Math.max(...totals);
+            [...byDay.entries()].forEach(([day, counts], i) => body.append(el('tr', {},
+                el('td', { textContent: day }),
+                ...PAGES.map(p => el('td', { className: 'num', textContent: counts[p] ? fmt(counts[p]) : '·' })),
+                el('td', { className: 'num total', textContent: fmt(totals[i]) }),
+                el('td', {}, bar(totals[i], max)))));
+        }
+
+        // Services: ticked / unticked in the whole period
+        const services = catalog.map(s => ({
+            name: s.name,
+            selected: sum(rows.filter(r => r.kind === 'ServiceSelected' && r.target === s.id)),
+            deselected: sum(rows.filter(r => r.kind === 'ServiceDeselected' && r.target === s.id)),
+        })).sort((a, b) => b.selected - a.selected || a.name.localeCompare(b.name));
+        const maxSelected = Math.max(0, ...services.map(s => s.selected));
+        const sBody = document.getElementById('services');
+        sBody.replaceChildren(...services.map(s => el('tr', {},
+            el('td', { textContent: s.name }),
+            el('td', { className: 'num plus', textContent: fmt(s.selected) }),
+            el('td', { className: 'num minus', textContent: fmt(s.deselected) }),
+            el('td', {}, bar(s.selected, maxSelected)))));
+    }
+
+    async function load() {
+        const days = document.getElementById('range').value;
+        try {
+            render(await getJson(`/api/admin/log?days=${days}`));
+            document.getElementById('error').hidden = true;
+        } catch (e) {
+            const box = document.getElementById('error');
+            box.textContent = 'Loading failed: ' + e.message;
+            box.hidden = false;
+        }
+    }
+
+    document.getElementById('range').addEventListener('change', load);
+    document.getElementById('logout').addEventListener('click', async () => {
+        await fetch('/api/admin/logout', { method: 'POST', headers: { 'X-Admin-Request': '1' } });
+        location.href = '/admin/login';
+    });
+    (async () => {
+        try {
+            catalog = await getJson('/calc/api/subscriptions');
+        } catch { /* service names fall back to an empty list */ }
+        await load();
+    })();
+</script>
+</body>
+</html>

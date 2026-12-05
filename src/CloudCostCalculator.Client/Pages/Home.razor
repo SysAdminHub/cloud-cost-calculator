@@ -1,0 +1,191 @@
+@page "/"
+@inject HttpClient Http
+@inject UsageTracker Usage
+
+<PageTitle>Cloud Cost Calculator</PageTitle>
+
+<section class="hero">
+    <h1>What do your cloud subscriptions <span class="cloud">really cost?</span></h1>
+    <p class="muted">Pick your services, adjust the prices and see the total per month, per year and over five years – plus a self-hosted alternative for each one.</p>
+</section>
+
+<div class="calc-grid">
+    <section aria-labelledby="services-heading">
+        <div class="list-head">
+            <h2 id="services-heading" class="section-title">Your subscriptions</h2>
+            <div class="segmented" role="group" aria-label="Currency">
+                @foreach (var currency in Enum.GetValues<Currency>())
+                {
+                    <button type="button" class="@(_currency == currency ? "active" : "")"
+                            aria-pressed="@(_currency == currency ? "true" : "false")"
+                            title="Prices in @currency"
+                            @onclick="() => ChangeCurrency(currency)">@Money.Symbol(currency) @currency</button>
+                }
+            </div>
+        </div>
+        <ul class="service-list">
+            @foreach (var row in _rows)
+            {
+                <li class="card service @(row.Selected ? "selected" : "")">
+                    <div class="service-head">
+                        <label class="check">
+                            <input type="checkbox" checked="@row.Selected" @onchange="e => SetSelected(row, (bool)e.Value!)" />
+                            <span>
+                                <strong>@row.Info.Name</strong>
+                                <small class="muted">@row.Info.Category</small>
+                            </span>
+                        </label>
+
+                        <div class="price-controls">
+                            <label class="price">
+                                <span class="sr-only">Price for @row.Info.Name</span>
+                                <span class="currency" aria-hidden="true">@Money.Symbol(_currency)</span>
+                                <input type="number" min="0" step="0.01" inputmode="decimal"
+                                       @bind="row.Price" @bind:event="onchange" @bind:after="() => SetSelected(row, true)" />
+                            </label>
+                            <div class="segmented" role="group" aria-label="Billing for @row.Info.Name">
+                                <button type="button" class="@(row.Billing == BillingCycle.Monthly ? "active" : "")"
+                                        aria-pressed="@(row.Billing == BillingCycle.Monthly ? "true" : "false")"
+                                        @onclick="() => ChangeBilling(row, BillingCycle.Monthly)">/ mo</button>
+                                <button type="button" class="@(row.Billing == BillingCycle.Yearly ? "active" : "")"
+                                        aria-pressed="@(row.Billing == BillingCycle.Yearly ? "true" : "false")"
+                                        @onclick="() => ChangeBilling(row, BillingCycle.Yearly)">/ yr</button>
+                            </div>
+                        </div>
+                    </div>
+
+                    @if (row.Info.Alternative is { } alt)
+                    {
+                        <p class="alternative">
+                            <span class="badge">Self-hosted</span>
+                            <a href="@alt.Url" target="_blank" rel="noopener noreferrer">@alt.Name</a>
+                            <span class="muted">– @alt.Description</span>
+                        </p>
+                    }
+                </li>
+            }
+        </ul>
+    </section>
+
+    <aside class="summary card" aria-labelledby="summary-heading">
+        <h2 id="summary-heading" class="section-title">Your total</h2>
+        <dl class="totals">
+            <div><dt>Per month</dt><dd>@Money.Format(MonthlyTotal, _currency)</dd></div>
+            <div><dt>Per year</dt><dd>@Money.Format(MonthlyTotal * 12, _currency)</dd></div>
+            <div class="highlight"><dt>Over 5 years in the cloud</dt><dd>@Money.Format(MonthlyTotal * 60, _currency)</dd></div>
+        </dl>
+        <p class="muted small">@SelectedCount of @_rows.Count services selected.</p>
+
+        <button class="btn primary" type="button" @onclick="ShareAsync"
+                disabled="@(SelectedCount == 0 || _sharing || _shared)">
+            @(_sharing ? "Sharing…" : _shared ? "Shared – thank you!" : "Share anonymously")
+        </button>
+        <p class="muted small">
+            Sends only the selected services, their prices and the total. No personal data, no cookies.
+            <a href="stats">See the stats</a>
+        </p>
+        @if (_error is not null)
+        {
+            <p class="error small" role="alert">@_error</p>
+        }
+    </aside>
+</div>
+
+@code {
+    private Currency _currency = Currency.EUR;
+    private readonly List<Row> _rows = SubscriptionCatalog.All.Select(s => new Row(s, Currency.EUR)).ToList();
+    private bool _sharing;
+    private bool _shared;
+    private string? _error;
+
+    private IEnumerable<Row> Selected => _rows.Where(r => r.Selected);
+    private int SelectedCount => Selected.Count();
+    private decimal MonthlyTotal => Pricing.MonthlyTotal(Selected.Select(r => r.ToDto()));
+
+    /// <summary>Every change of the selection goes through here, so the usage log only sees real changes.</summary>
+    private void SetSelected(Row row, bool selected)
+    {
+        if (row.Selected == selected) return;
+        row.Selected = selected;
+        Usage.TrackService(row.Info.Id, selected);
+    }
+
+    private void ChangeBilling(Row row, BillingCycle billing)
+    {
+        if (row.SetBilling(billing)) SetSelected(row, true);
+    }
+
+    /// <summary>Prices the user has not touched switch to the example price of the new currency; edited prices are kept.</summary>
+    private void ChangeCurrency(Currency currency)
+    {
+        if (currency == _currency) return;
+        _currency = currency;
+        foreach (var row in _rows) row.ApplyCurrency(currency);
+    }
+
+    private async Task ShareAsync()
+    {
+        _sharing = true;
+        _error = null;
+        try
+        {
+            var request = new SubmissionRequest(Selected.Select(r => r.ToDto()).ToList(), Math.Round(MonthlyTotal * 12, 2), _currency);
+            using var response = await Http.PostAsJsonAsync("api/submissions", request);
+            if (response.IsSuccessStatusCode)
+                _shared = true;
+            else
+                _error = response.StatusCode == System.Net.HttpStatusCode.TooManyRequests
+                    ? "Too many submissions right now. Please try again in a minute."
+                    : "Sharing failed. Please try again later.";
+        }
+        catch
+        {
+            _error = "Sharing failed. Please check your connection.";
+        }
+        finally
+        {
+            _sharing = false;
+        }
+    }
+
+    private sealed class Row(SubscriptionInfo info, Currency currency)
+    {
+        private decimal _price = info.DefaultMonthlyPrice(currency);
+
+        public SubscriptionInfo Info { get; } = info;
+        public bool Selected { get; set; }
+        public BillingCycle Billing { get; private set; } = BillingCycle.Monthly;
+
+        /// <summary>True once the user typed a price; such a price is no longer replaced by example prices.</summary>
+        public bool IsCustomPrice { get; private set; }
+
+        /// <summary>Only the input field writes here, so every set is a user edit.</summary>
+        public decimal Price
+        {
+            get => _price;
+            set
+            {
+                _price = Math.Clamp(value, 0, 100_000);
+                IsCustomPrice = true;
+            }
+        }
+
+        public void ApplyCurrency(Currency currency)
+        {
+            if (IsCustomPrice) return;
+            var monthly = Info.DefaultMonthlyPrice(currency);
+            _price = Billing == BillingCycle.Yearly ? monthly * 12 : monthly;
+        }
+
+        /// <summary>Switching the cycle converts the price, so the total stays the same until the user enters the real price.</summary>
+        public bool SetBilling(BillingCycle billing)
+        {
+            if (billing == Billing) return false;
+            _price = billing == BillingCycle.Yearly ? Math.Round(_price * 12, 2) : Math.Round(_price / 12, 2);
+            Billing = billing;
+            return true;
+        }
+
+        public SubmissionItemDto ToDto() => new(Info.Id, Price, Billing);
+    }
+}

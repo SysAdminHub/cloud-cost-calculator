@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="robots" content="noindex, nofollow" />
+    <title>Admin setup · Cloud Cost Calculator</title>
+    <style>
+        /* Same palette as the public app ("The SysAdmin Hub" look) */
+        :root {
+            --bg: #e9edf2; --surface: #fff; --surface-2: #eef1f5; --underside: #cfd6df; --text: #0f1a33; --muted: #55627a;
+            --border: #d6dce5; --rim: #52a0ce; --accent: #2a73a0; --accent-contrast: #fff; --red: #c62f2f;
+            --mono: ui-monospace, "Cascadia Mono", "SF Mono", Menlo, Consolas, monospace;
+        }
+        @media (prefers-color-scheme: dark) {
+            :root {
+                --bg: #3e4d62; --surface: #2b303a; --surface-2: #232831; --underside: #171b22; --text: #eceeee; --muted: #a9b3c2;
+                --border: #3a414e; --accent: #52a0ce; --accent-contrast: #060e2e; --red: #ff4d4d;
+            }
+        }
+        * { box-sizing: border-box; }
+        body { margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 1rem; background: var(--bg); color: var(--text);
+               font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; border-top: 3px solid var(--rim); }
+        .card { width: 100%; max-width: 440px; background: var(--surface); border: 3px solid var(--rim); border-radius: 14px;
+                padding: 1.5rem; box-shadow: 0 6px 0 var(--underside); }
+        h1 { margin: 0 0 .25rem; font-size: 1.5rem; font-weight: 900; }
+        h2 { font-family: var(--mono); font-size: .78rem; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); margin: 0 0 .75rem; }
+        p { margin: 0 0 1rem; color: var(--muted); }
+        label { display: block; font-family: var(--mono); font-size: .75rem; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 0 0 .3rem; }
+        input { width: 100%; font: inherit; color: var(--text); background: var(--surface-2); border: 1px solid var(--border);
+                border-radius: 10px; padding: .6rem .75rem; margin-bottom: 1rem; }
+        input:focus { outline: 2px solid var(--rim); outline-offset: 1px; }
+        input.mono { font-family: var(--mono); }
+        input.code { font-family: var(--mono); font-size: 1.3rem; letter-spacing: .3em; text-align: center; }
+        button { width: 100%; font: inherit; font-weight: 800; border: 0; border-radius: 10px; padding: .75rem; cursor: pointer;
+                 background: var(--accent); color: var(--accent-contrast); box-shadow: 0 4px 0 var(--underside); }
+        button:disabled { opacity: .6; cursor: wait; }
+        .qr { display: block; margin: 0 auto 1rem; width: 220px; height: 220px; background: #fff; padding: 10px; border-radius: 10px; }
+        .secret { font-family: var(--mono); font-size: .85rem; word-break: break-all; background: var(--surface-2);
+                  border-radius: 8px; padding: .5rem .7rem; margin-bottom: 1.25rem; }
+        .step-hint { font-size: .9rem; }
+        .error { color: var(--red); margin: 1rem 0 0; }
+        [hidden] { display: none !important; }
+    </style>
+</head>
+<body>
+<main class="card">
+    <h1>Admin setup</h1>
+
+    <!-- Step 1: one-time token from the log -->
+    <form id="step1">
+        <p>No admin account exists yet. Enter the one-time setup token from the app log
+           (line “No admin account yet …”).</p>
+        <label for="token">Setup token</label>
+        <input id="token" class="mono" autocomplete="off" spellcheck="false" required autofocus />
+        <button type="submit">Continue</button>
+    </form>
+
+    <!-- Step 2: authenticator app + password -->
+    <form id="step2" hidden>
+        <h2>1 · Authenticator app</h2>
+        <p class="step-hint">Scan the QR code with your authenticator app (e.g. Aegis, 2FAS, Bitwarden Authenticator).
+           Can't scan? Enter this key manually:</p>
+        <img id="qr" class="qr" alt="QR code for the authenticator app" />
+        <div id="secret" class="secret"></div>
+
+        <h2>2 · Password</h2>
+        <label for="password">Password (at least 12 characters)</label>
+        <input id="password" type="password" autocomplete="new-password" minlength="12" required />
+        <label for="password2">Repeat password</label>
+        <input id="password2" type="password" autocomplete="new-password" minlength="12" required />
+
+        <h2>3 · Confirm</h2>
+        <label for="code">Current code from the app</label>
+        <input id="code" class="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required />
+        <button type="submit">Create admin account</button>
+    </form>
+
+    <p id="error" class="error" role="alert" hidden></p>
+</main>
+
+<script>
+    const step1 = document.getElementById('step1');
+    const step2 = document.getElementById('step2');
+    const error = document.getElementById('error');
+    const post = (url, body) => fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Admin-Request': '1' },
+        body: JSON.stringify(body)
+    });
+    const showError = text => { error.textContent = text; error.hidden = false; };
+    const tooMany = 'Too many attempts. Please wait 15 minutes.';
+
+    step1.addEventListener('submit', async e => {
+        e.preventDefault();
+        error.hidden = true;
+        const res = await post('/api/admin/setup/start', { token: step1.token.value.trim() });
+        if (!res.ok) { showError(res.status === 429 ? tooMany : 'This setup token is not valid.'); return; }
+
+        const data = await res.json();
+        document.getElementById('qr').src = data.qrCodeSvgDataUri;
+        document.getElementById('secret').textContent = data.secret.match(/.{1,4}/g).join(' ');
+        step1.hidden = true;
+        step2.hidden = false;
+        step2.password.focus();
+    });
+
+    step2.addEventListener('submit', async e => {
+        e.preventDefault();
+        error.hidden = true;
+        if (step2.password.value !== step2.password2.value) { showError('The passwords do not match.'); return; }
+
+        const button = step2.querySelector('button');
+        button.disabled = true;
+        const res = await post('/api/admin/setup/complete', {
+            token: step1.token.value.trim(), password: step2.password.value, code: step2.code.value
+        });
+        if (res.ok) { location.href = '/admin'; return; }
+
+        button.disabled = false;
+        step2.code.value = '';
+        showError(res.status === 429 ? tooMany
+            : res.status === 400 ? 'The password needs at least 12 characters.'
+            : 'The code is not valid. Check the time on your phone and use the current code.');
+    });
+</script>
+</body>
+</html>

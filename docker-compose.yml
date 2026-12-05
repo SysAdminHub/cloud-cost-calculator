@@ -1,0 +1,26 @@
+# Cloud Cost Calculator – run it with:  docker compose up -d --build
+# Then: docker compose logs calc  -> one-time setup token for /admin/setup (see README)
+
+# Fixed project name, so the volume is always called "cloud-cost-calculator_calc-data" (independent of the folder name)
+name: cloud-cost-calculator
+
+services:
+  calc:
+    build: .
+    image: cloud-cost-calculator
+    container_name: calc
+    restart: unless-stopped
+    ports:
+      # Only reachable from this machine - put a reverse proxy with HTTPS in front of it.
+      # The admin login only works over HTTPS (or on localhost).
+      # To reach the app directly from other machines, use "8080:8080" instead.
+      - "127.0.0.1:8080:8080"
+    environment:
+      # Set to "true" only if your reverse proxy always sets X-Forwarded-For (used for rate limiting only).
+      TRUST_FORWARDED_HEADERS: "false"
+    volumes:
+      # Database, admin account, cookie keys, imprint and privacy policy. Include it in your backups.
+      - calc-data:/data
+
+volumes:
+  calc-data:

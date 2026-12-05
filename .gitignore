@@ -1,0 +1,15 @@
+# Build output
+**/bin/
+**/obj/
+
+# Runtime data (local fallback for BOTTLE_APP_DATA_DIR): database, admin.json, cookie keys
+**/data/
+*.db
+*.db-shm
+*.db-wal
+
+# IDE / local tooling
+.vs/
+*.user
+.claude/
+CLAUDE.md

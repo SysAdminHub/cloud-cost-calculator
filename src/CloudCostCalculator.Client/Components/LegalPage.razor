@@ -1,0 +1,46 @@
+@* Shows the imprint or privacy policy. The text is not part of the code: the operator enters it on /admin/legal. *@
+@inject HttpClient Http
+
+<PageTitle>@Title · Cloud Cost Calculator</PageTitle>
+
+<section class="card prose">
+    @if (_html is not null)
+    {
+        @((MarkupString)_html)
+    }
+    else
+    {
+        <h1>@Title</h1>
+        <p class="muted">@(_state == State.Loading ? "Loading…" : _state == State.Missing
+            ? "This page has not been set up yet."
+            : "The page could not be loaded. Please try again later.")</p>
+    }
+</section>
+
+@code {
+    /// <summary>"imprint" or "privacy"</summary>
+    [Parameter, EditorRequired] public string Page { get; set; } = "";
+    [Parameter, EditorRequired] public string Title { get; set; } = "";
+
+    private enum State { Loading, Missing, Error }
+    private State _state = State.Loading;
+    private string? _html;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        _html = null;
+        _state = State.Loading;
+        try
+        {
+            var response = await Http.GetAsync($"api/legal/{Page}");
+            if (response.StatusCode == System.Net.HttpStatusCode.NotFound) { _state = State.Missing; return; }
+            response.EnsureSuccessStatusCode();
+            // The server renders the Markdown with raw HTML disabled and unsafe links removed.
+            _html = (await response.Content.ReadFromJsonAsync<LegalPageDto>())?.Html;
+        }
+        catch
+        {
+            _state = State.Error;
+        }
+    }
+}

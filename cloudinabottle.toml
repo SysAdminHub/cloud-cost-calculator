@@ -1,0 +1,22 @@
+# Cloud in a Bottle manifest
+# No secrets here: this file lives in Git. The app needs no custom environment variables.
+
+[app]
+name = "cloud-cost-calculator"
+version = "0.1.0"
+description = "Cloud Cost Calculator – compare cloud subscriptions with self-hosted alternatives"
+
+[runtime.container]
+image = "Dockerfile"
+port = 8080
+
+[routing]
+health_check = "/healthz"
+# Only /calc is public (UI, static files, /calc/api). /admin and /api/admin stay behind
+# the platform login as a second layer on top of the app's own password + TOTP login.
+public_paths = ["/calc"]
+
+[resources]
+# Estimates – check after the first build and deploy.
+memory_mb = 256
+build_memory_mb = 2048

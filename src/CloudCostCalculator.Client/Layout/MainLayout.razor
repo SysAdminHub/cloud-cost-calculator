@@ -1,0 +1,59 @@
+@inherits LayoutComponentBase
+@inject UsageTracker Usage
+@inject ThemeService Theme
+
+<div class="page">
+    <header class="topbar">
+        <div class="container topbar-inner">
+            <a class="brand" href="" aria-label="Cloud Cost Calculator by The SysAdmin Hub – home">
+                <span class="brand-logo" role="img" aria-hidden="true"></span>
+                <span class="brand-text">
+                    <span class="brand-title">Cloud Cost Calculator</span>
+                    <span class="brand-sub">by The SysAdmin Hub</span>
+                </span>
+            </a>
+            <nav class="nav">
+                <NavLink href="" Match="NavLinkMatch.All">Calculator</NavLink>
+                <NavLink href="stats">Stats</NavLink>
+                <button class="icon-btn" type="button" @onclick="ToggleTheme"
+                        aria-label="@(_theme == "dark" ? "Switch to light mode" : "Switch to dark mode")"
+                        title="@(_theme == "dark" ? "Light mode" : "Dark mode")">
+                    @(_theme == "dark" ? "☀" : "☾")
+                </button>
+            </nav>
+        </div>
+    </header>
+
+    <main class="container main">
+        @Body
+    </main>
+
+    <footer class="footer">
+        <div class="container footer-inner">
+            <span class="muted">Cloud Cost Calculator · a project by The SysAdmin Hub</span>
+            <nav class="footer-links">
+                <NavLink href="imprint">Imprint</NavLink>
+                <NavLink href="privacy">Privacy</NavLink>
+            </nav>
+        </div>
+    </footer>
+</div>
+
+@code {
+    private string _theme = "light";
+
+    protected override void OnInitialized() => Usage.Start();
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+        _theme = await Theme.GetAsync();
+        StateHasChanged();
+    }
+
+    private async Task ToggleTheme()
+    {
+        _theme = _theme == "dark" ? "light" : "dark";
+        await Theme.SetAsync(_theme);
+    }
+}

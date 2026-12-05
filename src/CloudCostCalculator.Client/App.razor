@@ -1,0 +1,15 @@
+<Router AppAssembly="@typeof(App).Assembly">
+    <Found Context="routeData">
+        <RouteView RouteData="@routeData" DefaultLayout="@typeof(MainLayout)" />
+        <FocusOnNavigate RouteData="@routeData" Selector="h1" />
+    </Found>
+    <NotFound>
+        <PageTitle>Not found · Cloud Cost Calculator</PageTitle>
+        <LayoutView Layout="@typeof(MainLayout)">
+            <section class="card">
+                <h1>Page not found</h1>
+                <p class="muted">There is nothing at this address. <a href="">Back to the calculator</a></p>
+            </section>
+        </LayoutView>
+    </NotFound>
+</Router>

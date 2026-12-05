@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="robots" content="noindex, nofollow" />
+    <title>Admin login · Cloud Cost Calculator</title>
+    <style>
+        /* Same palette as the public app ("The SysAdmin Hub" look) */
+        :root {
+            --bg: #e9edf2; --surface: #fff; --surface-2: #eef1f5; --underside: #cfd6df; --text: #0f1a33; --muted: #55627a;
+            --border: #d6dce5; --rim: #52a0ce; --accent: #2a73a0; --accent-contrast: #fff; --red: #c62f2f;
+            --mono: ui-monospace, "Cascadia Mono", "SF Mono", Menlo, Consolas, monospace;
+        }
+        @media (prefers-color-scheme: dark) {
+            :root {
+                --bg: #3e4d62; --surface: #2b303a; --surface-2: #232831; --underside: #171b22; --text: #eceeee; --muted: #a9b3c2;
+                --border: #3a414e; --accent: #52a0ce; --accent-contrast: #060e2e; --red: #ff4d4d;
+            }
+        }
+        * { box-sizing: border-box; }
+        body { margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 1rem; background: var(--bg); color: var(--text);
+               font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; border-top: 3px solid var(--rim); }
+        .card { width: 100%; max-width: 380px; background: var(--surface); border: 3px solid var(--rim); border-radius: 14px;
+                padding: 1.5rem; box-shadow: 0 6px 0 var(--underside); }
+        h1 { margin: 0 0 .25rem; font-size: 1.5rem; font-weight: 900; }
+        p { margin: 0 0 1.25rem; color: var(--muted); }
+        label { display: block; font-family: var(--mono); font-size: .75rem; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 0 0 .3rem; }
+        input { width: 100%; font: inherit; color: var(--text); background: var(--surface-2); border: 1px solid var(--border);
+                border-radius: 10px; padding: .6rem .75rem; margin-bottom: 1rem; }
+        input:focus { outline: 2px solid var(--rim); outline-offset: 1px; }
+        input.code { font-family: var(--mono); font-size: 1.3rem; letter-spacing: .3em; text-align: center; }
+        button { width: 100%; font: inherit; font-weight: 800; border: 0; border-radius: 10px; padding: .75rem; cursor: pointer;
+                 background: var(--accent); color: var(--accent-contrast); box-shadow: 0 4px 0 var(--underside); }
+        button:disabled { opacity: .6; cursor: wait; }
+        .error { color: var(--red); margin: 1rem 0 0; }
+    </style>
+</head>
+<body>
+<main class="card">
+    <h1>Admin login</h1>
+    <p>Password and the 6-digit code from your authenticator app.</p>
+    <form id="login">
+        <label for="password">Password</label>
+        <input id="password" type="password" autocomplete="current-password" required autofocus />
+        <label for="code">Code</label>
+        <input id="code" class="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required />
+        <button type="submit">Log in</button>
+    </form>
+    <p id="error" class="error" role="alert" hidden></p>
+</main>
+
+<script>
+    const form = document.getElementById('login');
+    const error = document.getElementById('error');
+
+    form.addEventListener('submit', async e => {
+        e.preventDefault();
+        const button = form.querySelector('button');
+        button.disabled = true;
+        error.hidden = true;
+        try {
+            const res = await fetch('/api/admin/login', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'X-Admin-Request': '1' },
+                body: JSON.stringify({ password: form.password.value, code: form.code.value })
+            });
+            if (res.ok) { location.href = '/admin'; return; }
+            error.textContent = res.status === 429
+                ? 'Too many attempts. Please wait 15 minutes.'
+                : 'Wrong password or code.';
+        } catch {
+            error.textContent = 'Login failed. Please check your connection.';
+        }
+        error.hidden = false;
+        form.code.value = '';
+        button.disabled = false;
+    });
+</script>
+</body>
+</html>

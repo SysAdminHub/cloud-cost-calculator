@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="robots" content="noindex, nofollow" />
+    <title>Admin · Cloud Cost Calculator</title>
+    <style>
+        /* Same palette as the public app ("The SysAdmin Hub" look) */
+        :root {
+            --bg: #e9edf2; --surface: #fff; --surface-2: #eef1f5; --underside: #cfd6df; --text: #0f1a33; --muted: #55627a;
+            --border: #d6dce5; --rim: #52a0ce; --accent: #2a73a0; --danger: #c62f2f;
+            --mono: ui-monospace, "Cascadia Mono", "SF Mono", Menlo, Consolas, monospace;
+        }
+        @media (prefers-color-scheme: dark) {
+            :root {
+                --bg: #3e4d62; --surface: #2b303a; --surface-2: #232831; --underside: #171b22; --text: #eceeee; --muted: #a9b3c2;
+                --border: #3a414e; --rim: #52a0ce; --accent: #52a0ce; --danger: #ff4d4d;
+            }
+        }
+        * { box-sizing: border-box; }
+        body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; border-top: 3px solid var(--rim); }
+        td.num, .summary strong { font-family: var(--mono); }
+        h1 { font-weight: 900; }
+        .container { max-width: 1100px; margin: 0 auto; padding: 1.5rem 1rem 3rem; }
+        header { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: .5rem; margin-bottom: 1.5rem; }
+        h1 { margin: 0; font-size: 1.6rem; letter-spacing: -.02em; }
+        h2 { font-size: .8rem; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 0 0 .75rem; }
+        a { color: var(--accent); }
+        .grid { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 1.25rem; align-items: start; }
+        @media (max-width: 860px) { .grid { grid-template-columns: 1fr; } }
+        .card { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 1.1rem; overflow-x: auto; box-shadow: 0 6px 0 var(--underside); }
+        table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+        th, td { text-align: left; padding: .55rem .5rem; border-bottom: 1px solid var(--border); vertical-align: top; }
+        th { font-size: .8rem; color: var(--muted); font-weight: 600; }
+        td.num, th.num { text-align: right; white-space: nowrap; }
+        tr:last-child td { border-bottom: 0; }
+        .services { color: var(--muted); font-size: .85rem; }
+        button {
+            font: inherit; font-size: .85rem; border: 1px solid var(--border); background: var(--surface-2); color: var(--danger);
+            padding: .3rem .65rem; border-radius: 8px; cursor: pointer;
+        }
+        button:hover { border-color: var(--danger); }
+        button:disabled { opacity: .5; cursor: wait; }
+        .muted { color: var(--muted); }
+        .bar { height: 6px; background: var(--surface-2); border-radius: 99px; overflow: hidden; min-width: 60px; }
+        .bar span { display: block; height: 100%; background: var(--rim); }
+        .summary { display: flex; gap: 1.5rem; flex-wrap: wrap; margin-bottom: 1.25rem; }
+        .summary div { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: .8rem 1.1rem; box-shadow: 0 6px 0 var(--underside); }
+        .summary strong { display: block; font-size: 1.4rem; }
+        .error { color: var(--danger); }
+    </style>
+</head>
+<body>
+<div class="container">
+    <header>
+        <h1>Admin</h1>
+        <nav style="display:flex; gap:1rem">
+            <a href="/admin/log">Usage log →</a>
+            <a href="/admin/legal">Imprint &amp; Privacy →</a>
+            <a href="/calc/">Calculator →</a>
+            <button type="button" id="logout">Log out</button>
+        </nav>
+    </header>
+
+    <p id="error" class="error" role="alert" hidden></p>
+
+    <div class="summary">
+        <div><span class="muted">Submissions</span><strong id="sum-submissions">–</strong></div>
+        <div><span class="muted">Page views today</span><strong id="sum-today">–</strong></div>
+        <div><span class="muted">Details</span><strong><a href="/admin/log">Usage log</a></strong></div>
+    </div>
+
+    <div>
+        <section class="card">
+            <h2>Submissions</h2>
+            <table>
+                <thead>
+                <tr><th>#</th><th>Date</th><th>Services</th><th class="num">Month</th><th class="num">Year</th><th></th></tr>
+                </thead>
+                <tbody id="submissions"><tr><td colspan="6" class="muted">Loading…</td></tr></tbody>
+            </table>
+        </section>
+    </div>
+</div>
+
+<script>
+    const money = (v, currency) => (currency === 'USD' ? '$' : '€') + Number(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    const el = (tag, props = {}, ...children) => {
+        const node = Object.assign(document.createElement(tag), props);
+        children.forEach(c => node.append(c));
+        return node;
+    };
+    let names = {};
+
+    function showError(message) {
+        const box = document.getElementById('error');
+        box.textContent = message;
+        box.hidden = false;
+    }
+
+    // Session expired (8 hours) -> back to the login form
+    const toLoginIf401 = res => { if (res.status === 401) location.href = '/admin/login'; return res; };
+
+    async function getJson(url) {
+        const res = toLoginIf401(await fetch(url, { headers: { Accept: 'application/json' } }));
+        if (!res.ok) throw new Error(url + ' → HTTP ' + res.status);
+        return res.json();
+    }
+
+    function renderSubmissions(list) {
+        const body = document.getElementById('submissions');
+        body.replaceChildren();
+        document.getElementById('sum-submissions').textContent = list.length;
+        if (list.length === 0) {
+            body.append(el('tr', {}, el('td', { colSpan: 6, className: 'muted', textContent: 'No submissions yet.' })));
+            return;
+        }
+        for (const s of list) {
+            const services = s.items
+                .map(i => `${names[i.serviceId] ?? i.serviceId} (${money(i.price, s.currency)}/${i.billing === 'Yearly' ? 'yr' : 'mo'})`)
+                .join(', ');
+            const del = el('button', { type: 'button', textContent: 'Delete' });
+            del.addEventListener('click', () => removeSubmission(s.id, del));
+            body.append(el('tr', {},
+                el('td', { textContent: s.id }),
+                el('td', { textContent: s.createdOn, style: 'white-space:nowrap' }),
+                el('td', { className: 'services', textContent: services }),
+                el('td', { className: 'num', textContent: money(s.monthlyTotal, s.currency) }),
+                el('td', { className: 'num', textContent: money(s.yearlyTotal, s.currency) }),
+                el('td', { className: 'num' }, del)));
+        }
+    }
+
+    // Today's page views come from the usage log (days=1 means today only)
+    function renderToday(rows) {
+        const views = rows.filter(r => r.kind === 'PageView').reduce((a, r) => a + r.count, 0);
+        document.getElementById('sum-today').textContent = views.toLocaleString('en-US');
+    }
+
+    async function removeSubmission(id, button) {
+        if (!confirm(`Delete submission #${id}? This cannot be undone.`)) return;
+        button.disabled = true;
+        const res = toLoginIf401(await fetch(`/api/admin/submissions/${id}`, { method: 'DELETE', headers: { 'X-Admin-Request': '1' } }));
+        if (res.ok || res.status === 404) {
+            await loadSubmissions();
+        } else {
+            button.disabled = false;
+            showError('Delete failed: HTTP ' + res.status);
+        }
+    }
+
+    const loadSubmissions = async () => renderSubmissions(await getJson('/api/admin/submissions'));
+    const loadToday = async () => renderToday(await getJson('/api/admin/log?days=1'));
+
+    document.getElementById('logout').addEventListener('click', async () => {
+        await fetch('/api/admin/logout', { method: 'POST', headers: { 'X-Admin-Request': '1' } });
+        location.href = '/admin/login';
+    });
+
+    (async () => {
+        try {
+            const catalog = await getJson('/calc/api/subscriptions');
+            names = Object.fromEntries(catalog.map(s => [s.id, s.name]));
+            await Promise.all([loadSubmissions(), loadToday()]);
+        } catch (e) {
+            showError('Loading failed: ' + e.message);
+        }
+    })();
+</script>
+</body>
+</html>

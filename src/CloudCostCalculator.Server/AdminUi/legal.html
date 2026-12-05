@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="robots" content="noindex, nofollow" />
+    <title>Imprint &amp; Privacy · Admin · Cloud Cost Calculator</title>
+    <style>
+        /* Same palette as the public app ("The SysAdmin Hub" look) */
+        :root {
+            --bg: #e9edf2; --surface: #fff; --surface-2: #eef1f5; --underside: #cfd6df; --text: #0f1a33; --muted: #55627a;
+            --border: #d6dce5; --rim: #52a0ce; --accent: #2a73a0; --danger: #c62f2f; --ok: #1f8a4c;
+            --mono: ui-monospace, "Cascadia Mono", "SF Mono", Menlo, Consolas, monospace;
+        }
+        @media (prefers-color-scheme: dark) {
+            :root {
+                --bg: #3e4d62; --surface: #2b303a; --surface-2: #232831; --underside: #171b22; --text: #eceeee; --muted: #a9b3c2;
+                --border: #3a414e; --rim: #52a0ce; --accent: #52a0ce; --danger: #ff4d4d; --ok: #4cc283;
+            }
+        }
+        * { box-sizing: border-box; }
+        body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; border-top: 3px solid var(--rim); }
+        .container { max-width: 1100px; margin: 0 auto; padding: 1.5rem 1rem 3rem; }
+        header { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: .5rem; margin-bottom: 1.5rem; }
+        h1 { margin: 0; font-size: 1.6rem; font-weight: 900; letter-spacing: -.02em; }
+        h2 { font-size: .8rem; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 0 0 .75rem; }
+        a { color: var(--accent); }
+        .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 1.25rem; align-items: start; }
+        @media (max-width: 860px) { .grid { grid-template-columns: 1fr; } }
+        .card { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 1.1rem; box-shadow: 0 6px 0 var(--underside); }
+        textarea {
+            width: 100%; min-height: 420px; resize: vertical; font: .875rem/1.5 var(--mono); color: var(--text);
+            background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px; padding: .75rem;
+        }
+        textarea:focus { outline: 2px solid var(--rim); outline-offset: 1px; }
+        .actions { display: flex; gap: .5rem; align-items: center; flex-wrap: wrap; margin-top: .75rem; }
+        button {
+            font: inherit; font-size: .85rem; border: 1px solid var(--border); background: var(--surface-2); color: var(--text);
+            padding: .4rem .8rem; border-radius: 8px; cursor: pointer;
+        }
+        button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+        button:disabled { opacity: .5; cursor: wait; }
+        .muted { color: var(--muted); }
+        .status { font-size: .85rem; }
+        .status.ok { color: var(--ok); }
+        .error { color: var(--danger); }
+        code { font-family: var(--mono); font-size: .85em; }
+    </style>
+</head>
+<body>
+<div class="container">
+    <header>
+        <h1>Imprint &amp; Privacy</h1>
+        <nav style="display:flex; gap:1rem">
+            <a href="/admin">← Admin</a>
+            <a href="/calc/imprint">Imprint →</a>
+            <a href="/calc/privacy">Privacy →</a>
+        </nav>
+    </header>
+
+    <p class="muted">
+        Written in Markdown (<code># Heading</code>, <code>**bold**</code>, <code>[link](https://…)</code>, empty line = new paragraph).
+        Raw HTML is shown as text. The texts are stored in the data folder (<code>legal/</code>), not in Git.
+        Saving an empty text removes the page again.
+    </p>
+    <p id="error" class="error" role="alert" hidden></p>
+
+    <div class="grid" id="editors"></div>
+</div>
+
+<script>
+    // Starter texts with placeholders. They only fill the editor - nothing is saved until you click "Save".
+    const templates = {
+        imprint: `# Imprint
+
+[Name / Company]
+[Street and number]
+[Postcode and city]
+[Country]
+
+**Contact:** [email address]
+
+**Responsible for content:** [name, address]
+`,
+        privacy: `# Privacy
+
+## Controller
+
+[Name, address, email address]
+
+## What this app stores
+
+- **Anonymous submissions:** when you click "Share anonymously", the selected services, their prices, the billing cycle, the currency (EUR or USD) and the total are stored together with the date. No name, email, IP address or other personal data.
+- **Usage counters:** per day, the app counts how often each page was opened and how often each service was ticked or unticked. Only these numbers are stored - no prices, no times, no IP address and nothing else about the visitor.
+- **Theme preference:** light or dark mode is saved in your browser's local storage and never leaves your device.
+
+The app sets no cookies for visitors and uses no tracking or external scripts or fonts.
+
+## Rate limiting
+
+To protect the app against abuse, your IP address is used for a short time in the server's memory to limit the number of requests. It is never written to disk.
+
+## Hosting
+
+[Hosting provider, location, server / reverse proxy logs and their retention period]
+
+## Your rights
+
+[Access, rectification, erasure, restriction, objection, complaint to a supervisory authority]
+`
+    };
+    const titles = { imprint: 'Imprint', privacy: 'Privacy' };
+
+    const el = (tag, props = {}, ...children) => {
+        const node = Object.assign(document.createElement(tag), props);
+        children.forEach(c => node.append(c));
+        return node;
+    };
+    const toLoginIf401 = res => { if (res.status === 401) location.href = '/admin/login'; return res; };
+
+    function showError(message) {
+        const box = document.getElementById('error');
+        box.textContent = message;
+        box.hidden = false;
+    }
+
+    function editor(page, markdown) {
+        const text = el('textarea', { value: markdown, spellcheck: true, ariaLabel: titles[page] + ' (Markdown)' });
+        const status = el('span', { className: 'status muted', textContent: markdown ? 'Published' : 'Not set up yet' });
+        const save = el('button', { type: 'button', className: 'primary', textContent: 'Save' });
+        const template = el('button', { type: 'button', textContent: 'Insert template' });
+
+        text.addEventListener('input', () => { status.className = 'status muted'; status.textContent = 'Unsaved changes'; });
+
+        template.addEventListener('click', () => {
+            if (text.value.trim() && !confirm('Replace the current text with the template?')) return;
+            text.value = templates[page];
+            text.dispatchEvent(new Event('input'));
+        });
+
+        save.addEventListener('click', async () => {
+            save.disabled = true;
+            try {
+                const res = toLoginIf401(await fetch('/api/admin/legal/' + page, {
+                    method: 'PUT',
+                    headers: { 'Content-Type': 'application/json', 'X-Admin-Request': '1' },
+                    body: JSON.stringify({ markdown: text.value })
+                }));
+                if (!res.ok) throw new Error('HTTP ' + res.status);
+                status.className = 'status ok';
+                status.textContent = text.value.trim() ? 'Saved and published' : 'Removed';
+            } catch (e) {
+                showError('Saving failed: ' + e.message);
+            } finally {
+                save.disabled = false;
+            }
+        });
+
+        return el('section', { className: 'card' },
+            el('h2', { textContent: titles[page] }),
+            text,
+            el('div', { className: 'actions' }, save, template, status));
+    }
+
+    (async () => {
+        try {
+            const container = document.getElementById('editors');
+            for (const page of ['imprint', 'privacy']) {
+                const res = toLoginIf401(await fetch('/api/admin/legal/' + page, { headers: { Accept: 'application/json' } }));
+                if (!res.ok) throw new Error('HTTP ' + res.status);
+                container.append(editor(page, (await res.json()).markdown));
+            }
+        } catch (e) {
+            showError('Loading failed: ' + e.message);
+        }
+    })();
+</script>
+</body>
+</html>
