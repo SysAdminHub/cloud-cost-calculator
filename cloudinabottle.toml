@@ -12,9 +12,10 @@ port = 8080
 
 [routing]
 health_check = "/healthz"
-# Only /calc is public (UI, static files, /calc/api). /admin and /api/admin stay behind
-# the platform login as a second layer on top of the app's own password + TOTP login.
-public_paths = ["/calc"]
+# Public: /calc (UI, static files, /calc/api) and "/" (the app only redirects it to /calc/).
+# /admin and /api/admin stay behind the platform login as a second layer on top of the
+# app's own password + TOTP login.
+public_paths = ["/", "/calc"]
 
 [resources]
 # Estimates – check after the first build and deploy.
