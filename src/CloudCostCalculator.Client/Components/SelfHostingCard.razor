@@ -1,0 +1,103 @@
+@* What running the alternatives yourself would cost. The values live in SelfHostingSetup; this card only edits them. *@
+
+<section class="card setup" aria-labelledby="setup-heading">
+    <h2 id="setup-heading" class="section-title">Your self-hosted setup</h2>
+    <p class="muted small setup-intro">Where would the self-hosted alternatives run? Pick the closest option and adjust the numbers.</p>
+
+    <div class="preset-grid" role="radiogroup" aria-label="Setup">
+        @foreach (var preset in SelfHosting.Presets)
+        {
+            var active = preset == Setup.Preset;
+            <button type="button" role="radio" aria-checked="@(active ? "true" : "false")" aria-label="@preset.Name: @preset.Description"
+                    class="preset @(active ? "active" : "")" @onclick="() => PickPreset(preset)">
+                <strong>@preset.Name</strong>
+                <small>@preset.Description</small>
+            </button>
+        }
+    </div>
+
+    <div class="setup-fields">
+        @if (Setup.IsHome)
+        {
+            <label class="field">
+                <span>Hardware (one-time)</span>
+                <span class="price">
+                    <span class="currency" aria-hidden="true">@Money.Symbol(Currency)</span>
+                    <input type="number" min="0" step="1" inputmode="decimal"
+                           @bind="Setup.Hardware" @bind:event="onchange" @bind:after="Changed" />
+                </span>
+            </label>
+            <label class="field">
+                <span>Average power draw</span>
+                <span class="price">
+                    <input type="number" min="0" step="1" inputmode="numeric"
+                           @bind="Setup.Watts" @bind:event="onchange" @bind:after="Changed" />
+                    <span class="unit" aria-hidden="true">W</span>
+                </span>
+            </label>
+            <label class="field">
+                <span>Electricity price</span>
+                <span class="price">
+                    <span class="currency" aria-hidden="true">@Money.Symbol(Currency)</span>
+                    <input type="number" min="0" step="0.01" inputmode="decimal"
+                           @bind="Setup.PowerPrice" @bind:event="onchange" @bind:after="Changed" />
+                    <span class="unit" aria-hidden="true">/ kWh</span>
+                </span>
+            </label>
+        }
+        else
+        {
+            <label class="field">
+                <span>VPS rent</span>
+                <span class="price">
+                    <span class="currency" aria-hidden="true">@Money.Symbol(Currency)</span>
+                    <input type="number" min="0" step="0.01" inputmode="decimal"
+                           @bind="Setup.VpsMonthly" @bind:event="onchange" @bind:after="Changed" />
+                    <span class="unit" aria-hidden="true">/ mo</span>
+                </span>
+            </label>
+        }
+        <label class="field">
+            <span>Other costs <small class="muted">(domain, backup storage …)</small></span>
+            <span class="price">
+                <span class="currency" aria-hidden="true">@Money.Symbol(Currency)</span>
+                <input type="number" min="0" step="1" inputmode="decimal"
+                       @bind="Setup.OtherPerYear" @bind:event="onchange" @bind:after="Changed" />
+                <span class="unit" aria-hidden="true">/ yr</span>
+            </span>
+        </label>
+    </div>
+
+    @if (Setup.IsHome)
+    {
+        <p class="muted small">
+            Electricity: @Setup.Watts W around the clock ≈ @((Setup.Watts * 8.76m).ToString("N0", CultureInfo.InvariantCulture)) kWh
+            = @Money.Format(Setup.PowerPerYear, Currency) per year. The hardware is counted in full within the @SelfHosting.Years years.
+        </p>
+    }
+
+    <div class="not-included">
+        <strong>Not included: your own time</strong>
+        <ul>
+            <li>Setting up takes a few hours per service – more if Docker and reverse proxies are new to you.</li>
+            <li>After that, plan about 1–2 hours a month for updates and for checking that your backups actually work.</li>
+            <li>You are the admin: if a disk dies or an update breaks something, nobody fixes it for you.</li>
+            <li>Keep a backup off-site (a disk at a friend's place or cloud backup storage) and add its cost above.
+                Large photo or media libraries may need extra disks@(Setup.IsHome ? "" : " or more VPS storage").</li>
+        </ul>
+    </div>
+</section>
+
+@code {
+    [Parameter, EditorRequired] public SelfHostingSetup Setup { get; set; } = default!;
+    [Parameter, EditorRequired] public Currency Currency { get; set; }
+    [Parameter] public EventCallback OnChange { get; set; }
+
+    private Task PickPreset(SelfHostingPreset preset)
+    {
+        Setup.ApplyPreset(preset, Currency);
+        return Changed();
+    }
+
+    private Task Changed() => OnChange.InvokeAsync();
+}

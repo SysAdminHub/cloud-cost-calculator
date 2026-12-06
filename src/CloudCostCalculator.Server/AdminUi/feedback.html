@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="robots" content="noindex, nofollow" />
+    <title>Feedback · Cloud Cost Calculator</title>
+    <style>
+        /* Same palette as the public app ("The SysAdmin Hub" look) */
+        :root {
+            --bg: #e9edf2; --surface: #fff; --surface-2: #eef1f5; --underside: #cfd6df; --text: #0f1a33; --muted: #55627a;
+            --border: #d6dce5; --rim: #52a0ce; --accent: #2a73a0; --danger: #c62f2f; --green: #00855c;
+            --mono: ui-monospace, "Cascadia Mono", "SF Mono", Menlo, Consolas, monospace;
+        }
+        @media (prefers-color-scheme: dark) {
+            :root {
+                --bg: #3e4d62; --surface: #2b303a; --surface-2: #232831; --underside: #171b22; --text: #eceeee; --muted: #a9b3c2;
+                --border: #3a414e; --rim: #52a0ce; --accent: #52a0ce; --danger: #ff4d4d; --green: #00e5a0;
+            }
+        }
+        * { box-sizing: border-box; }
+        body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; border-top: 3px solid var(--rim); }
+        .container { max-width: 1100px; margin: 0 auto; padding: 1.5rem 1rem 3rem; }
+        header { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: .5rem; margin-bottom: .5rem; }
+        h1 { margin: 0; font-size: 1.6rem; font-weight: 900; letter-spacing: -.02em; }
+        h2 { font-size: .8rem; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 0 0 .75rem; }
+        a { color: var(--accent); }
+        .note { color: var(--muted); font-size: .875rem; margin: 0 0 1.25rem; }
+        .grid { display: grid; gap: 1.25rem; }
+        .card { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 1.1rem; overflow-x: auto; box-shadow: 0 6px 0 var(--underside); }
+        table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+        th, td { text-align: left; padding: .55rem .5rem; border-bottom: 1px solid var(--border); vertical-align: top; }
+        th { font-size: .8rem; color: var(--muted); font-weight: 600; }
+        td.num, th.num { text-align: right; white-space: nowrap; font-family: var(--mono); }
+        tr:last-child td { border-bottom: 0; }
+        .alt { color: var(--green); font-weight: 600; }
+        button {
+            font: inherit; font-size: .85rem; border: 1px solid var(--border); background: var(--surface-2); color: var(--danger);
+            padding: .3rem .65rem; border-radius: 8px; cursor: pointer;
+        }
+        button:hover { border-color: var(--danger); }
+        button:disabled { opacity: .5; cursor: wait; }
+        .muted { color: var(--muted); }
+        .error { color: var(--danger); }
+    </style>
+</head>
+<body>
+<div class="container">
+    <header>
+        <h1>Feedback</h1>
+        <nav style="display:flex; gap:1rem">
+            <a href="/admin">← Admin</a>
+            <a href="/calc/">Calculator →</a>
+        </nav>
+    </header>
+    <p class="note">Sent from the calculator. Only these fields are stored – no contact data, no IP address.
+        Delete an entry once you have dealt with it.</p>
+
+    <p id="error" class="error" role="alert" hidden></p>
+
+    <div class="grid">
+        <section class="card">
+            <h2>Suggested services</h2>
+            <table>
+                <thead><tr><th>Date</th><th>Service</th><th>Self-hosted alternative</th><th></th></tr></thead>
+                <tbody id="suggestions"><tr><td colspan="4" class="muted">Loading…</td></tr></tbody>
+            </table>
+        </section>
+        <section class="card">
+            <h2>Wrong prices</h2>
+            <table>
+                <thead><tr><th>Date</th><th>Service</th><th class="num">Price in the app</th><th class="num">Current price (reported)</th><th></th></tr></thead>
+                <tbody id="prices"><tr><td colspan="5" class="muted">Loading…</td></tr></tbody>
+            </table>
+        </section>
+    </div>
+</div>
+
+<script>
+    const money = (v, currency) => (currency === 'USD' ? '$' : '€') + Number(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    // Feedback is visitor input: it is only ever inserted with textContent, never as HTML.
+    const el = (tag, props = {}, ...children) => {
+        const node = Object.assign(document.createElement(tag), props);
+        children.forEach(c => node.append(c));
+        return node;
+    };
+    let catalog = {};
+
+    function showError(message) {
+        const box = document.getElementById('error');
+        box.textContent = message;
+        box.hidden = false;
+    }
+
+    const toLoginIf401 = res => { if (res.status === 401) location.href = '/admin/login'; return res; };
+
+    async function getJson(url) {
+        const res = toLoginIf401(await fetch(url, { headers: { Accept: 'application/json' } }));
+        if (!res.ok) throw new Error(url + ' → HTTP ' + res.status);
+        return res.json();
+    }
+
+    function deleteButton(id) {
+        const button = el('button', { type: 'button', textContent: 'Done' });
+        button.title = 'Delete this entry';
+        button.addEventListener('click', () => remove(id, button));
+        return button;
+    }
+
+    function fill(body, columns, rows) {
+        body.replaceChildren();
+        if (rows.length === 0) body.append(el('tr', {}, el('td', { colSpan: columns, className: 'muted', textContent: 'Nothing here.' })));
+        rows.forEach(r => body.append(r));
+    }
+
+    function render(list) {
+        fill(document.getElementById('suggestions'), 4, list.filter(f => f.kind === 'SuggestService').map(f => el('tr', {},
+            el('td', { textContent: f.createdOn, style: 'white-space:nowrap' }),
+            el('td', { textContent: f.serviceName ?? '' }),
+            el('td', { className: 'alt', textContent: f.alternative ?? '–' }),
+            el('td', { className: 'num' }, deleteButton(f.id)))));
+
+        fill(document.getElementById('prices'), 5, list.filter(f => f.kind === 'WrongPrice').map(f => {
+            const service = catalog[f.serviceId];
+            const appPrice = service ? money(f.currency === 'USD' ? service.defaultMonthlyPriceUsd : service.defaultMonthlyPriceEur, f.currency) + '/mo' : '–';
+            return el('tr', {},
+                el('td', { textContent: f.createdOn, style: 'white-space:nowrap' }),
+                el('td', { textContent: service?.name ?? f.serviceId }),
+                el('td', { className: 'num', textContent: appPrice }),
+                el('td', { className: 'num', textContent: f.currentPrice == null ? 'not given' : money(f.currentPrice, f.currency) + '/mo' }),
+                el('td', { className: 'num' }, deleteButton(f.id)));
+        }));
+    }
+
+    async function remove(id, button) {
+        button.disabled = true;
+        const res = toLoginIf401(await fetch(`/api/admin/feedback/${id}`, { method: 'DELETE', headers: { 'X-Admin-Request': '1' } }));
+        if (res.ok || res.status === 404) await load();
+        else { button.disabled = false; showError('Delete failed: HTTP ' + res.status); }
+    }
+
+    const load = async () => render(await getJson('/api/admin/feedback'));
+
+    (async () => {
+        try {
+            catalog = Object.fromEntries((await getJson('/calc/api/subscriptions')).map(s => [s.id, s]));
+            await load();
+        } catch (e) {
+            showError('Loading failed: ' + e.message);
+        }
+    })();
+</script>
+</body>
+</html>

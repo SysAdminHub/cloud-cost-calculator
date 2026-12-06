@@ -1,0 +1,133 @@
+@* Two kinds of feedback: suggest a missing service, or report an outdated example price. No email, no free-form message. *@
+@inject HttpClient Http
+
+<section id="feedback" class="card feedback" aria-labelledby="feedback-heading">
+    <h2 id="feedback-heading" class="section-title">Missing something?</h2>
+
+    <div class="segmented" role="group" aria-label="Kind of feedback">
+        <button type="button" class="@(_kind == FeedbackKind.SuggestService ? "active" : "")"
+                aria-pressed="@(_kind == FeedbackKind.SuggestService ? "true" : "false")"
+                @onclick="() => Switch(FeedbackKind.SuggestService)">Suggest a service</button>
+        <button type="button" class="@(_kind == FeedbackKind.WrongPrice ? "active" : "")"
+                aria-pressed="@(_kind == FeedbackKind.WrongPrice ? "true" : "false")"
+                @onclick="() => Switch(FeedbackKind.WrongPrice)">Report a wrong price</button>
+    </div>
+
+    @if (_sent)
+    {
+        <p class="feedback-done" role="status">Thank you! Your @(_kind == FeedbackKind.SuggestService ? "suggestion" : "report") has been sent.
+            <button type="button" class="link-btn" @onclick="Reset">Send another one</button></p>
+    }
+    else
+    {
+        <form class="feedback-form" @onsubmit="SendAsync" @onsubmit:preventDefault>
+            @if (_kind == FeedbackKind.SuggestService)
+            {
+                <label class="field">
+                    <span>Cloud service</span>
+                    <input type="text" @bind="_serviceName" maxlength="@FeedbackRequest.MaxTextLength" required minlength="2"
+                           placeholder="e.g. YouTube Premium" />
+                </label>
+                <label class="field">
+                    <span>Self-hosted alternative <small class="muted">(optional)</small></span>
+                    <input type="text" @bind="_alternative" maxlength="@FeedbackRequest.MaxTextLength" placeholder="e.g. Tube Archivist" />
+                </label>
+            }
+            else
+            {
+                <label class="field">
+                    <span>Service</span>
+                    <select @bind="_serviceId" required>
+                        <option value="">Choose …</option>
+                        @foreach (var s in SubscriptionCatalog.All)
+                        {
+                            <option value="@s.Id">@s.Name (@Money.Format(s.DefaultMonthlyPrice(Currency), Currency)/mo)</option>
+                        }
+                    </select>
+                </label>
+                <label class="field">
+                    <span>Current price per month <small class="muted">(optional)</small></span>
+                    <span class="price">
+                        <span class="currency" aria-hidden="true">@Money.Symbol(Currency)</span>
+                        <input type="number" min="0" max="100000" step="0.01" inputmode="decimal" @bind="_currentPrice" />
+                    </span>
+                </label>
+            }
+
+            @* Honeypot: invisible for people, but bots fill in every field. Requests with a value here are ignored. *@
+            <input class="hp" type="text" name="website" tabindex="-1" autocomplete="off" aria-hidden="true" @bind="_website" />
+
+            <button class="btn secondary" type="submit" disabled="@_sending">@(_sending ? "Sending…" : "Send")</button>
+        </form>
+        @if (_error is not null)
+        {
+            <p class="error small" role="alert">@_error</p>
+        }
+    }
+    <p class="muted small">Only what you enter here is stored – no email, no IP address. The channel owner reads it to improve the list.</p>
+</section>
+
+@code {
+    [Parameter, EditorRequired] public Currency Currency { get; set; }
+
+    private FeedbackKind _kind = FeedbackKind.SuggestService;
+    private string? _serviceName;
+    private string? _alternative;
+    private string _serviceId = "";
+    private decimal? _currentPrice;
+    private string? _website;
+    private bool _sending;
+    private bool _sent;
+    private string? _error;
+
+    /// <summary>Called from an own entry in the list: prefills its name, so suggesting it takes one click.</summary>
+    public void SuggestService(string? name)
+    {
+        Reset();
+        _kind = FeedbackKind.SuggestService;
+        _serviceName = name;
+        StateHasChanged();
+    }
+
+    private void Switch(FeedbackKind kind)
+    {
+        if (_kind == kind) return;
+        _kind = kind;
+        _sent = false;
+        _error = null;
+    }
+
+    private void Reset()
+    {
+        _sent = false;
+        _error = null;
+        _serviceName = _alternative = null;
+        _serviceId = "";
+        _currentPrice = null;
+    }
+
+    private async Task SendAsync()
+    {
+        _sending = true;
+        _error = null;
+        try
+        {
+            var request = _kind == FeedbackKind.SuggestService
+                ? new FeedbackRequest(_kind, ServiceName: _serviceName, Alternative: _alternative, Currency: Currency, Website: _website)
+                : new FeedbackRequest(_kind, ServiceId: _serviceId, Currency: Currency, CurrentPrice: _currentPrice, Website: _website);
+            using var response = await Http.PostAsJsonAsync("api/feedback", request);
+            if (response.IsSuccessStatusCode) _sent = true;
+            else _error = response.StatusCode == System.Net.HttpStatusCode.TooManyRequests
+                ? "That was a lot of feedback at once. Please try again in a few minutes."
+                : "Sending failed. Please check your entries.";
+        }
+        catch
+        {
+            _error = "Sending failed. Please check your connection.";
+        }
+        finally
+        {
+            _sending = false;
+        }
+    }
+}

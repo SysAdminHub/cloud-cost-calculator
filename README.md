@@ -3,7 +3,7 @@
 Pick the cloud subscriptions you pay for, see what they cost per month, per year and over 5 years, and find a
 self-hosted alternative for each one. Results can be shared anonymously; a public stats page shows the community results.
 
-.NET 8 · Blazor WebAssembly (client) hosted by an ASP.NET Core Minimal API (server) · SQLite · one container
+.NET 10 · Blazor WebAssembly (client) hosted by an ASP.NET Core Minimal API (server) · SQLite · one container
 
 - No user accounts, no cookies for visitors, no tracking, no IP addresses stored.
 - Everything public lives under `/calc`, the admin area under `/admin` (password + TOTP login).
@@ -104,8 +104,12 @@ Local data goes to `./data` (ignored by Git).
 
 ```
 src/
-  CloudCostCalculator.Shared   DTOs, pricing logic, subscription catalog (services, default prices, self-hosted alternatives)
+  CloudCostCalculator.Shared   DTOs, pricing logic, subscription catalog (services, default prices, self-hosted alternatives),
+                               self-hosting presets and the savings calculation (SelfHosting.cs)
   CloudCostCalculator.Client   Blazor WASM app, served under /calc (StaticWebAssetBasePath=calc, <base href="/calc/">)
+    Components/                self-hosted setup card, feedback card, legal page
+    Models/                    calculator rows and the self-hosted setup (state of the page)
+    Services/                  money formatting, result link (#...), usage counter, theme
   CloudCostCalculator.Server   Minimal API, hosts the client
     Admin/                     admin login: password hashing, TOTP, admin.json
     AdminUi/                   admin pages (plain HTML + JS)
@@ -124,16 +128,19 @@ src/
 | `/calc/api/stats` | GET public stats |
 | `/calc/api/events` | POST usage counter: `{ "kind": "PageView", "target": "/stats" }` or `ServiceSelected` / `ServiceDeselected` with a service id. Only whitelisted values are stored, counted per day. |
 | `/calc/api/legal/{imprint\|privacy}` | GET the page as HTML (404 until it has been set up) |
+| `/calc/api/feedback` | POST `{ "kind": "SuggestService", "serviceName": "…", "alternative": "…" }` or `{ "kind": "WrongPrice", "serviceId": "netflix", "currency": "EUR", "currentPrice": 14.99 }`; texts max. 80 characters, rate limited: 5 per 10 min per IP, IP is not stored |
 | `/admin/setup` | One-time creation of the admin account (only until it exists) |
 | `/admin/login` | Login: password + TOTP code |
 | `/admin` | Admin page: submissions with delete button (login required) |
 | `/admin/log` | Usage log: page views per day and page, ticked / unticked services (login required) |
 | `/admin/legal` | Edit imprint and privacy policy (login required) |
+| `/admin/feedback` | Suggested services and reported prices, with a "Done" button that deletes the entry (login required) |
 | `/api/admin/setup/start`, `/api/admin/setup/complete` | Setup API (only until the admin account exists) |
 | `/api/admin/login`, `/api/admin/logout` | POST, login rate limited: 5 attempts per 15 min per IP (shared with setup) |
 | `/api/admin/submissions` | GET list, `DELETE /api/admin/submissions/{id}` (login required) |
 | `/api/admin/log?days=30` | GET usage counters of the last n days (login required) |
 | `/api/admin/legal/{imprint\|privacy}` | GET / PUT the Markdown text (login required) |
+| `/api/admin/feedback` | GET list, `DELETE /api/admin/feedback/{id}` (login required) |
 | `/healthz` | Health check (includes a DB ping) |
 
 `/` and `/calc` redirect to `/calc/`.

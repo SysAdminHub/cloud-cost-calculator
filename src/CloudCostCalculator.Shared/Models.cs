@@ -30,7 +30,20 @@ public sealed record SubscriptionInfo(
         currency == Currency.USD ? DefaultMonthlyPriceUsd : DefaultMonthlyPriceEur;
 }
 
-public sealed record SelfHostedAlternative(string Name, string Description, string Url);
+/// <summary>How much work it is to run an alternative yourself – a rough guide for viewers, not a promise.</summary>
+[JsonConverter(typeof(JsonStringEnumConverter<Effort>))]
+public enum Effort
+{
+    /// <summary>One container, works out of the box.</summary>
+    Easy,
+    /// <summary>Several containers, a reverse proxy with HTTPS or some configuration.</summary>
+    Medium,
+    /// <summary>Needs special hardware, careful setup or regular care.</summary>
+    Advanced
+}
+
+/// <param name="VideoUrl">Optional link to a video about this alternative on the channel.</param>
+public sealed record SelfHostedAlternative(string Name, string Description, string Url, Effort Effort, string? VideoUrl = null);
 
 /// <summary>One selected service in an anonymous submission. Price refers to the chosen billing cycle.</summary>
 public sealed record SubmissionItemDto(string ServiceId, decimal Price, BillingCycle Billing);
@@ -92,3 +105,40 @@ public sealed record AdminSubmissionDto(
 
 /// <summary>Imprint or privacy policy, rendered from the operator's Markdown on the server.</summary>
 public sealed record LegalPageDto(string Html);
+
+// ---------- Feedback ----------
+
+[JsonConverter(typeof(JsonStringEnumConverter<FeedbackKind>))]
+public enum FeedbackKind
+{
+    /// <summary>A service that is missing from the catalog, optionally with a self-hosted alternative.</summary>
+    SuggestService,
+    /// <summary>An example price in the catalog that is out of date.</summary>
+    WrongPrice
+}
+
+/// <summary>
+/// Feedback from the calculator. Only short, structured fields – no email, no free-form message.
+/// Website is a honeypot: a hidden field that people never fill in, but spam bots do.
+/// </summary>
+public sealed record FeedbackRequest(
+    FeedbackKind Kind,
+    string? ServiceName = null,
+    string? Alternative = null,
+    string? ServiceId = null,
+    Currency Currency = Currency.EUR,
+    decimal? CurrentPrice = null,
+    string? Website = null)
+{
+    public const int MaxTextLength = 80;
+}
+
+public sealed record AdminFeedbackDto(
+    long Id,
+    string CreatedOn,
+    FeedbackKind Kind,
+    string? ServiceName,
+    string? Alternative,
+    string? ServiceId,
+    Currency Currency,
+    decimal? CurrentPrice);

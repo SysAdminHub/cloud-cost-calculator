@@ -59,6 +59,18 @@ public sealed class Database(string filePath)
                 count  INTEGER NOT NULL,
                 PRIMARY KEY (day, kind, target)
             );
+
+            -- Feedback from the calculator: short structured fields only, no contact data.
+            CREATE TABLE IF NOT EXISTS feedback (
+                id            INTEGER PRIMARY KEY AUTOINCREMENT,
+                created_on    TEXT    NOT NULL,         -- date only (yyyy-MM-dd, UTC)
+                kind          TEXT    NOT NULL,         -- SuggestService | WrongPrice
+                service_name  TEXT,                     -- SuggestService: the missing service
+                alternative   TEXT,                     -- SuggestService: optional self-hosted alternative
+                service_id    TEXT,                     -- WrongPrice: catalog id
+                currency      TEXT    NOT NULL DEFAULT 'EUR',
+                price_cents   INTEGER                   -- WrongPrice: optional current price
+            );
             """;
         cmd.ExecuteNonQuery();
 
@@ -236,7 +248,9 @@ public sealed class Database(string filePath)
             while (r.Read()) rows.Add((r.GetString(0), ParseCurrency(r.GetString(1)), r.GetInt32(2), r.GetInt64(3)));
         }
 
+        // Own entries ("custom") count towards the totals above, but they are not a service of their own.
         var services = rows
+            .Where(x => x.ServiceId != SubscriptionCatalog.CustomId)
             .GroupBy(x => x.ServiceId)
             .Select(g => (ServiceId: g.Key, Count: g.Sum(x => x.Count),
                           Spend: g.OrderBy(x => x.Currency).Select(x => new Amount(x.Currency, FromCents(x.MonthlyCents * 12))).ToList()))
@@ -292,6 +306,59 @@ public sealed class Database(string filePath)
             result.Add(new UsageCount(r.GetString(0), kind, r.GetString(2), r.GetInt32(3)));
         }
         return result;
+    }
+
+    // ---------- Feedback ----------
+
+    public void AddFeedback(FeedbackRequest f)
+    {
+        using var db = Open();
+        using var cmd = db.CreateCommand();
+        cmd.CommandText = """
+            INSERT INTO feedback (created_on, kind, service_name, alternative, service_id, currency, price_cents)
+            VALUES ($day, $kind, $name, $alternative, $service, $currency, $price);
+            """;
+        cmd.Parameters.AddWithValue("$day", Today());
+        cmd.Parameters.AddWithValue("$kind", f.Kind.ToString());
+        cmd.Parameters.AddWithValue("$name", (object?)f.ServiceName ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("$alternative", (object?)f.Alternative ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("$service", (object?)f.ServiceId ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("$currency", f.Currency.ToString());
+        cmd.Parameters.AddWithValue("$price", f.CurrentPrice is { } p ? ToCents(p) : DBNull.Value);
+        cmd.ExecuteNonQuery();
+    }
+
+    public List<AdminFeedbackDto> ListFeedback(int limit)
+    {
+        using var db = Open();
+        using var cmd = db.CreateCommand();
+        cmd.CommandText = """
+            SELECT id, created_on, kind, service_name, alternative, service_id, currency, price_cents
+            FROM feedback ORDER BY id DESC LIMIT $limit;
+            """;
+        cmd.Parameters.AddWithValue("$limit", limit);
+        using var r = cmd.ExecuteReader();
+        var result = new List<AdminFeedbackDto>();
+        while (r.Read())
+        {
+            if (!Enum.TryParse<FeedbackKind>(r.GetString(2), out var kind)) continue;
+            result.Add(new AdminFeedbackDto(r.GetInt64(0), r.GetString(1), kind,
+                r.IsDBNull(3) ? null : r.GetString(3),
+                r.IsDBNull(4) ? null : r.GetString(4),
+                r.IsDBNull(5) ? null : r.GetString(5),
+                ParseCurrency(r.GetString(6)),
+                r.IsDBNull(7) ? null : FromCents(r.GetInt64(7))));
+        }
+        return result;
+    }
+
+    public bool DeleteFeedback(long id)
+    {
+        using var db = Open();
+        using var cmd = db.CreateCommand();
+        cmd.CommandText = "DELETE FROM feedback WHERE id = $id";
+        cmd.Parameters.AddWithValue("$id", id);
+        return cmd.ExecuteNonQuery() > 0;
     }
 
     // ---------- Helpers ----------

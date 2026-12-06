@@ -1,6 +1,8 @@
 @page "/"
 @inject HttpClient Http
 @inject UsageTracker Usage
+@inject NavigationManager Nav
+@inject IJSRuntime JS
 
 <PageTitle>Cloud Cost Calculator</PageTitle>
 
@@ -13,6 +15,7 @@
     <section aria-labelledby="services-heading">
         <div class="list-head">
             <h2 id="services-heading" class="section-title">Your subscriptions</h2>
+            <button type="button" class="link-btn" @onclick="ClearAll" disabled="@(!_rows.Any(r => r.Selected || r.IsCustom))">Clear all</button>
             <div class="segmented" role="group" aria-label="Currency">
                 @foreach (var currency in Enum.GetValues<Currency>())
                 {
@@ -26,24 +29,37 @@
         <ul class="service-list">
             @foreach (var row in _rows)
             {
-                <li class="card service @(row.Selected ? "selected" : "")">
+                <li @key="row.Key" class="card service @(row.Selected ? "selected" : "")">
                     <div class="service-head">
                         <label class="check">
-                            <input type="checkbox" checked="@row.Selected" @onchange="e => SetSelected(row, (bool)e.Value!)" />
-                            <span>
-                                <strong>@row.Info.Name</strong>
-                                <small class="muted">@row.Info.Category</small>
-                            </span>
+                            <input type="checkbox" aria-label="@(row.IsCustom ? "Own entry " + row.Name : row.Name)"
+                                   checked="@row.Selected" @onchange="e => SetSelected(row, (bool)e.Value!)" />
+                            @if (row.IsCustom)
+                            {
+                                <span class="custom-name">
+                                    <input type="text" class="name-input" placeholder="Service name, e.g. Disney+"
+                                           maxlength="@ServiceRow.MaxNameLength" aria-label="Name of your own entry"
+                                           @bind="row.Name" @onclick:preventDefault @onclick:stopPropagation />
+                                    <small class="muted">@row.Category</small>
+                                </span>
+                            }
+                            else
+                            {
+                                <span>
+                                    <strong>@row.Name</strong>
+                                    <small class="muted">@row.Category</small>
+                                </span>
+                            }
                         </label>
 
                         <div class="price-controls">
                             <label class="price">
-                                <span class="sr-only">Price for @row.Info.Name</span>
+                                <span class="sr-only">Price for @(row.Name.Length > 0 ? row.Name : "your own entry")</span>
                                 <span class="currency" aria-hidden="true">@Money.Symbol(_currency)</span>
-                                <input type="number" min="0" step="0.01" inputmode="decimal"
+                                <input type="number" min="0" max="@ServiceRow.MaxPrice" step="0.01" inputmode="decimal"
                                        @bind="row.Price" @bind:event="onchange" @bind:after="() => SetSelected(row, true)" />
                             </label>
-                            <div class="segmented" role="group" aria-label="Billing for @row.Info.Name">
+                            <div class="segmented" role="group" aria-label="Billing for @row.Name">
                                 <button type="button" class="@(row.Billing == BillingCycle.Monthly ? "active" : "")"
                                         aria-pressed="@(row.Billing == BillingCycle.Monthly ? "true" : "false")"
                                         @onclick="() => ChangeBilling(row, BillingCycle.Monthly)">/ mo</button>
@@ -51,23 +67,50 @@
                                         aria-pressed="@(row.Billing == BillingCycle.Yearly ? "true" : "false")"
                                         @onclick="() => ChangeBilling(row, BillingCycle.Yearly)">/ yr</button>
                             </div>
+                            @if (row.IsCustom)
+                            {
+                                <button type="button" class="icon-btn remove" title="Remove" aria-label="Remove @(row.Name.Length > 0 ? row.Name : "own entry")"
+                                        @onclick="() => _rows.Remove(row)">✕</button>
+                            }
                         </div>
                     </div>
 
-                    @if (row.Info.Alternative is { } alt)
+                    @if (row.Info?.Alternative is { } alt)
                     {
                         <p class="alternative">
                             <span class="badge">Self-hosted</span>
                             <a href="@alt.Url" target="_blank" rel="noopener noreferrer">@alt.Name</a>
+                            <span class="effort effort-@alt.Effort.ToString().ToLowerInvariant()" title="@EffortHint(alt.Effort)">@alt.Effort setup</span>
                             <span class="muted">– @alt.Description</span>
+                            @if (alt.VideoUrl is { } video)
+                            {
+                                <a class="video-link" href="@video" target="_blank" rel="noopener noreferrer">▶ Watch the video</a>
+                            }
+                        </p>
+                    }
+                    else if (row.IsCustom)
+                    {
+                        <p class="custom-hint muted small">
+                            Know a self-hosted alternative?
+                            <button type="button" class="link-btn" @onclick="() => SuggestAsync(row)">Suggest it for the list</button>
                         </p>
                     }
                 </li>
             }
         </ul>
+
+        <button type="button" class="add-custom" @onclick="AddCustom" disabled="@(CustomCount >= MaxCustomRows)">
+            + Add your own service
+        </button>
+        <p class="muted small prices-note">
+            Prices are examples (last updated @SubscriptionCatalog.PricesUpdated) – enter what you actually pay.
+        </p>
+
+        <SelfHostingCard Setup="_setup" Currency="_currency" OnChange="() => { }" />
+        <FeedbackCard @ref="_feedback" Currency="_currency" />
     </section>
 
-    <aside class="summary card" aria-labelledby="summary-heading">
+    <aside id="summary" class="summary card" aria-labelledby="summary-heading">
         <h2 id="summary-heading" class="section-title">Your total</h2>
         <dl class="totals">
             <div><dt>Per month</dt><dd>@Money.Format(MonthlyTotal, _currency)</dd></div>
@@ -76,41 +119,188 @@
         </dl>
         <p class="muted small">@SelectedCount of @_rows.Count services selected.</p>
 
-        <button class="btn primary" type="button" @onclick="ShareAsync"
-                disabled="@(SelectedCount == 0 || _sharing || _shared)">
-            @(_sharing ? "Sharing…" : _shared ? "Shared – thank you!" : "Share anonymously")
-        </button>
-        <p class="muted small">
-            Sends only the selected services, their prices and the total. No personal data, no cookies.
-            <a href="stats">See the stats</a>
-        </p>
+        @if (SelectedCount > 0)
+        {
+            var result = Savings;
+            <div class="selfhosted-box">
+                <h3 class="section-title">Self-hosted instead</h3>
+                <dl class="totals compact">
+                    @if (_setup.OneTimeCost > 0)
+                    {
+                        <div><dt>Hardware (one-time)</dt><dd>@Money.Format(_setup.OneTimeCost, _currency)</dd></div>
+                    }
+                    <div><dt>Running costs per year</dt><dd>@Money.Format(_setup.RunningPerYear, _currency)</dd></div>
+                    <div><dt>Over @SelfHosting.Years years</dt><dd>@Money.Format(result.SelfHostedTotal, _currency)</dd></div>
+                </dl>
+                @if (result.Savings >= 0)
+                {
+                    <p class="savings"><span>You save over @SelfHosting.Years years</span><strong>@Money.Format(result.Savings, _currency)</strong></p>
+                    <p class="muted small">@BreakEvenText(result.BreakEvenMonth) – not counting your own time.</p>
+                }
+                else
+                {
+                    <p class="savings negative"><span>Self-hosting costs more</span><strong>+@Money.Format(-result.Savings, _currency)</strong></p>
+                    <p class="muted small">With these numbers the cloud is cheaper over @SelfHosting.Years years. Add more services, or self-host for privacy and control rather than money.</p>
+                }
+            </div>
+        }
+
+        <div class="actions">
+            <button class="btn primary" type="button" @onclick="ShareAsync"
+                    disabled="@(SelectedCount == 0 || _sharing || _shared)">
+                @(_sharing ? "Sharing…" : _shared ? "Shared ✓" : "Share anonymously")
+            </button>
+            <button class="btn secondary" type="button" @onclick="CopyLinkAsync" disabled="@(SelectedCount == 0)"
+                    title="The link contains your selection – bookmark it or send it to someone. Nothing is stored on the server.">
+                @(_linkCopied ? "Copied ✓" : "Copy link")
+            </button>
+        </div>
         @if (_error is not null)
         {
             <p class="error small" role="alert">@_error</p>
         }
+        @if (_community is { } community)
+        {
+            <p class="community small" role="status">@CommunityText(community)</p>
+        }
+        <p class="muted small">
+            <strong>Share</strong> adds services, prices and total to the <a href="stats">community stats</a> – no names
+            of own entries, no personal data, no cookies. <strong>Copy link</strong> keeps your selection in the address only.
+        </p>
     </aside>
 </div>
 
+@* Mobile only: the summary is far below the list, so a small bar keeps the total in view. *@
+@if (SelectedCount > 0)
+{
+    <button type="button" class="mobile-total" @onclick="ScrollToSummary">
+        <span><small>Per year</small>@Money.Format(MonthlyTotal * 12, _currency)</span>
+        <span class="cloud"><small>Over 5 years</small>@Money.Format(MonthlyTotal * 60, _currency)</span>
+        <span class="mobile-total-arrow" aria-hidden="true">↓</span>
+    </button>
+}
+
 @code {
+    private const int MaxCustomRows = 10;
+
     private Currency _currency = Currency.EUR;
-    private readonly List<Row> _rows = SubscriptionCatalog.All.Select(s => new Row(s, Currency.EUR)).ToList();
+    private readonly List<ServiceRow> _rows = SubscriptionCatalog.All.Select(s => ServiceRow.FromCatalog(s, Currency.EUR)).ToList();
     private bool _sharing;
     private bool _shared;
+    private bool _linkCopied;
     private string? _error;
+    private string? _lastLink;
+    private SelfHostingSetup _setup = new(Currency.EUR);
+    private CurrencyStats? _community;
+    private FeedbackCard? _feedback;
 
-    private IEnumerable<Row> Selected => _rows.Where(r => r.Selected);
+    private IEnumerable<ServiceRow> Selected => _rows.Where(r => r.Selected);
     private int SelectedCount => Selected.Count();
-    private decimal MonthlyTotal => Pricing.MonthlyTotal(Selected.Select(r => r.ToDto()));
+    private int CustomCount => _rows.Count(r => r.IsCustom);
+    private decimal MonthlyTotal => Selected.Sum(r => r.MonthlyPrice);
+    private SavingsResult Savings => SelfHosting.Compare(MonthlyTotal, _setup.OneTimeCost, _setup.RunningPerYear);
+
+    private static string EffortHint(Effort effort) => effort switch
+    {
+        Effort.Easy => "One container that works out of the box",
+        Effort.Medium => "Several containers, a reverse proxy with HTTPS or some configuration",
+        _ => "Needs special hardware, careful setup or regular care",
+    };
+
+    private static string BreakEvenText(int? month) => month switch
+    {
+        null => "It never pays for itself with these numbers",
+        1 => "Cheaper from the first month",
+        <= SelfHosting.Years * 12 => $"Pays for itself after {month} months",
+        _ => $"Pays for itself only after {month} months – longer than {SelfHosting.Years} years",
+    };
+
+    /// <summary>A link like /calc/#c=EUR&amp;s=... restores the selection it was made from.</summary>
+    protected override void OnInitialized()
+    {
+        if (CalculatorLink.Decode(new Uri(Nav.Uri).Fragment) is not { } link) return;
+
+        _currency = link.Currency;
+        foreach (var row in _rows) row.ApplyCurrency(_currency);
+        _setup = new SelfHostingSetup(_currency);
+        _setup.LoadLink(link.Setup, _currency);
+        foreach (var item in link.Items)
+        {
+            if (item.ServiceId is null)
+            {
+                if (CustomCount < MaxCustomRows) _rows.Add(ServiceRow.Custom(item.CustomName ?? "", item.Price, item.Billing));
+            }
+            else if (_rows.FirstOrDefault(r => r.Key == item.ServiceId) is { } row)
+            {
+                row.Restore(item.Price, item.Billing);
+                row.Selected = true;
+            }
+        }
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender) await JS.InvokeVoidAsync("calcUi.watchSummary", "summary");
+
+        // Keep the address in sync with the selection, so reloading or copying the URL shows the same result.
+        var link = CalculatorLink.Encode(ToLinkState());
+        if (link != _lastLink)
+        {
+            _lastLink = link;
+            await JS.InvokeVoidAsync("calcUi.setHash", link);
+            if (_linkCopied)
+            {
+                _linkCopied = false; // the copied link is outdated now
+                StateHasChanged();
+            }
+        }
+    }
+
+    private LinkState ToLinkState() => new(_currency,
+        Selected.Select(r => new LinkItem(r.Info?.Id, r.IsCustom ? r.Name : null, r.Price, r.Billing)).ToList(),
+        _setup.ToLink());
+
+    private Task ScrollToSummary() => JS.InvokeVoidAsync("calcUi.scrollToId", "summary").AsTask();
+
+    private async Task CopyLinkAsync()
+    {
+        _linkCopied = await JS.InvokeAsync<bool>("calcUi.copyLink");
+    }
 
     /// <summary>Every change of the selection goes through here, so the usage log only sees real changes.</summary>
-    private void SetSelected(Row row, bool selected)
+    private void SetSelected(ServiceRow row, bool selected)
     {
         if (row.Selected == selected) return;
         row.Selected = selected;
-        Usage.TrackService(row.Info.Id, selected);
+        // Own entries are never reported: their names are free text.
+        if (row.Info is not null) Usage.TrackService(row.Info.Id, selected);
     }
 
-    private void ChangeBilling(Row row, BillingCycle billing)
+    /// <summary>Opens the feedback form with the own entry's name filled in. Nothing is sent until the visitor clicks "Send".</summary>
+    private async Task SuggestAsync(ServiceRow row)
+    {
+        _feedback?.SuggestService(row.Name);
+        await JS.InvokeVoidAsync("calcUi.scrollToId", "feedback");
+    }
+
+    private void AddCustom()
+    {
+        if (CustomCount < MaxCustomRows) _rows.Add(ServiceRow.Custom());
+    }
+
+    /// <summary>Unticks everything, restores the example prices and removes own entries.</summary>
+    private void ClearAll()
+    {
+        foreach (var row in _rows)
+        {
+            SetSelected(row, false);
+            row.Reset(_currency);
+        }
+        _rows.RemoveAll(r => r.IsCustom);
+        _setup = new SelfHostingSetup(_currency);
+    }
+
+    private void ChangeBilling(ServiceRow row, BillingCycle billing)
     {
         if (row.SetBilling(billing)) SetSelected(row, true);
     }
@@ -121,6 +311,7 @@
         if (currency == _currency) return;
         _currency = currency;
         foreach (var row in _rows) row.ApplyCurrency(currency);
+        _setup.ApplyCurrency(currency);
     }
 
     private async Task ShareAsync()
@@ -129,10 +320,13 @@
         _error = null;
         try
         {
-            var request = new SubmissionRequest(Selected.Select(r => r.ToDto()).ToList(), Math.Round(MonthlyTotal * 12, 2), _currency);
+            var request = new SubmissionRequest(ToSubmissionItems(), Math.Round(MonthlyTotal * 12, 2), _currency);
             using var response = await Http.PostAsJsonAsync("api/submissions", request);
             if (response.IsSuccessStatusCode)
+            {
                 _shared = true;
+                await LoadCommunityAsync();
+            }
             else
                 _error = response.StatusCode == System.Net.HttpStatusCode.TooManyRequests
                     ? "Too many submissions right now. Please try again in a minute."
@@ -148,44 +342,46 @@
         }
     }
 
-    private sealed class Row(SubscriptionInfo info, Currency currency)
+    /// <summary>After sharing: how the visitor's total compares with everybody else's in the same currency.</summary>
+    private async Task LoadCommunityAsync()
     {
-        private decimal _price = info.DefaultMonthlyPrice(currency);
-
-        public SubscriptionInfo Info { get; } = info;
-        public bool Selected { get; set; }
-        public BillingCycle Billing { get; private set; } = BillingCycle.Monthly;
-
-        /// <summary>True once the user typed a price; such a price is no longer replaced by example prices.</summary>
-        public bool IsCustomPrice { get; private set; }
-
-        /// <summary>Only the input field writes here, so every set is a user edit.</summary>
-        public decimal Price
+        try
         {
-            get => _price;
-            set
-            {
-                _price = Math.Clamp(value, 0, 100_000);
-                IsCustomPrice = true;
-            }
+            var stats = await Http.GetFromJsonAsync<StatsDto>("api/stats");
+            _community = stats?.ByCurrency.FirstOrDefault(c => c.Currency == _currency);
         }
-
-        public void ApplyCurrency(Currency currency)
+        catch
         {
-            if (IsCustomPrice) return;
-            var monthly = Info.DefaultMonthlyPrice(currency);
-            _price = Billing == BillingCycle.Yearly ? monthly * 12 : monthly;
+            // Only a bonus – sharing itself has worked.
         }
+    }
 
-        /// <summary>Switching the cycle converts the price, so the total stays the same until the user enters the real price.</summary>
-        public bool SetBilling(BillingCycle billing)
+    private string CommunityText(CurrencyStats c)
+    {
+        if (c.Submissions <= 1) return $"You are the first to share a result in {_currency}. Thank you!";
+
+        var yours = Math.Round(MonthlyTotal * 12, 2);
+        var difference = c.AverageYearlyTotal == 0 ? 0 : (yours - c.AverageYearlyTotal) / c.AverageYearlyTotal * 100;
+        var comparison = Math.Abs(difference) < 5
+            ? "about the same as"
+            : $"{Math.Abs(difference):0}% {(difference > 0 ? "more" : "less")} than";
+        return $"You pay {comparison} the community average of {Money.Format(c.AverageYearlyTotal, _currency)} per year " +
+               $"({c.Submissions.ToString("N0", CultureInfo.InvariantCulture)} results in {_currency}, yours included).";
+    }
+
+    /// <summary>
+    /// Catalog services are sent one by one. Own entries are sent as one combined amount without their names
+    /// (as a yearly price, so the server's total comes out exactly the same).
+    /// </summary>
+    private List<SubmissionItemDto> ToSubmissionItems()
+    {
+        var items = Selected.Where(r => !r.IsCustom).Select(r => new SubmissionItemDto(r.Info!.Id, r.Price, r.Billing)).ToList();
+        var custom = Selected.Where(r => r.IsCustom).ToList();
+        if (custom.Count > 0)
         {
-            if (billing == Billing) return false;
-            _price = billing == BillingCycle.Yearly ? Math.Round(_price * 12, 2) : Math.Round(_price / 12, 2);
-            Billing = billing;
-            return true;
+            var yearly = custom.Sum(r => r.Billing == BillingCycle.Yearly ? r.Price : r.Price * 12);
+            items.Add(new SubmissionItemDto(SubscriptionCatalog.CustomId, yearly, BillingCycle.Yearly));
         }
-
-        public SubmissionItemDto ToDto() => new(Info.Id, Price, Billing);
+        return items;
     }
 }

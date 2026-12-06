@@ -58,6 +58,7 @@
         <h1>Admin</h1>
         <nav style="display:flex; gap:1rem">
             <a href="/admin/log">Usage log →</a>
+            <a href="/admin/feedback">Feedback →</a>
             <a href="/admin/legal">Imprint &amp; Privacy →</a>
             <a href="/calc/">Calculator →</a>
             <button type="button" id="logout">Log out</button>
@@ -163,6 +164,7 @@
         try {
             const catalog = await getJson('/calc/api/subscriptions');
             names = Object.fromEntries(catalog.map(s => [s.id, s.name]));
+            names.custom = 'Own entries (combined)';
             await Promise.all([loadSubmissions(), loadToday()]);
         } catch (e) {
             showError('Loading failed: ' + e.message);

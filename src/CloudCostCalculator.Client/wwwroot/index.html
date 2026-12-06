@@ -23,6 +23,36 @@
                 localStorage.setItem('theme', theme);
             }
         };
+        // Small helpers for the calculator page (called from Blazor via JS interop).
+        window.calcUi = {
+            scrollToId: function (id) {
+                var el = document.getElementById(id);
+                if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            },
+            // Hides the mobile total bar while the full summary is on screen.
+            watchSummary: function (id) {
+                var el = document.getElementById(id);
+                if (!el || !('IntersectionObserver' in window)) return;
+                new IntersectionObserver(function (entries) {
+                    document.body.classList.toggle('summary-visible', entries[0].isIntersecting);
+                }).observe(el);
+            },
+            // Writes the calculator state into the part after "#" without adding a history entry.
+            // Browsers never send that part to the server.
+            setHash: function (hash) {
+                var url = location.pathname + location.search + (hash ? '#' + hash : '');
+                history.replaceState(history.state, '', url);
+            },
+            copyLink: async function () {
+                try {
+                    await navigator.clipboard.writeText(location.href);
+                    return true;
+                } catch (e) {
+                    window.prompt('Copy this link:', location.href);
+                    return false;
+                }
+            }
+        };
     </script>
     <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>☁</text></svg>" />
     <link rel="stylesheet" href="css/app.css" />

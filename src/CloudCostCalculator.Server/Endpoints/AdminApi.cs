@@ -118,6 +118,7 @@ public static class AdminApi
         app.MapGet("/admin", () => Page("admin.html")).RequireAuthorization(Policy);
         app.MapGet("/admin/log", () => Page("log.html")).RequireAuthorization(Policy);
         app.MapGet("/admin/legal", () => Page("legal.html")).RequireAuthorization(Policy);
+        app.MapGet("/admin/feedback", () => Page("feedback.html")).RequireAuthorization(Policy);
 
         // ---------- Setup (only while no admin exists, see UseAdminGate) ----------
         var setup = app.MapGroup("/api/admin/setup").AddEndpointFilter(RequireCsrfHeader).RequireRateLimiting(LoginRateLimit);
@@ -168,6 +169,9 @@ public static class AdminApi
         api.MapDelete("/submissions/{id:long}", (long id, Database db) =>
             db.DeleteSubmission(id) ? Results.NoContent() : Results.NotFound());
         api.MapGet("/log", (Database db, int? days) => db.ListUsage(Math.Clamp(days ?? 30, 1, 3650)));
+        api.MapGet("/feedback", (Database db, int? limit) => db.ListFeedback(Math.Clamp(limit ?? 500, 1, 5000)));
+        api.MapDelete("/feedback/{id:long}", (long id, Database db) =>
+            db.DeleteFeedback(id) ? Results.NoContent() : Results.NotFound());
 
         // Imprint and privacy policy (Markdown, stored in the data directory)
         api.MapGet("/legal/{page}", (string page, LegalStore legal) =>

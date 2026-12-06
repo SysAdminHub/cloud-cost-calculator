@@ -59,6 +59,10 @@ builder.Services.AddRateLimiter(options =>
     options.AddPolicy(PublicApi.EventPolicy, ctx => RateLimitPartition.GetFixedWindowLimiter(
         ctx.Connection.RemoteIpAddress?.ToString() ?? "unknown",
         _ => new FixedWindowRateLimiterOptions { PermitLimit = 300, Window = TimeSpan.FromMinutes(1) }));
+    // Feedback: 5 per 10 minutes per IP is plenty for a person, and keeps spam small.
+    options.AddPolicy(PublicApi.FeedbackPolicy, ctx => RateLimitPartition.GetFixedWindowLimiter(
+        ctx.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = 5, Window = TimeSpan.FromMinutes(10) }));
     // Login and setup: 5 attempts per 15 minutes per IP against guessing passwords and codes.
     options.AddPolicy(AdminApi.LoginRateLimit, ctx => RateLimitPartition.GetFixedWindowLimiter(
         ctx.Connection.RemoteIpAddress?.ToString() ?? "unknown",

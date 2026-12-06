@@ -6,6 +6,9 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <!-- All static files of the public app are served under /calc -->
     <StaticWebAssetBasePath>calc</StaticWebAssetBasePath>
+    <!-- The .NET 10 SDK adds a hot reload module in Debug builds. It does not respect the /calc base path, so the
+         app would not start locally ("dotnet run"). Release builds (the container image) never include it. -->
+    <WasmEnableHotReload>false</WasmEnableHotReload>
   </PropertyGroup>
 
   <ItemGroup>
